@@ -1,0 +1,27 @@
+{
+  "name": "mini-merkl",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Mini onchain rewards engine: index ERC-20 Transfers, compute time-weighted rewards, build a Merkle distribution.",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "index": "tsx src/cli/index.ts",
+    "distribute": "tsx src/cli/distribute.ts",
+    "verify": "tsx src/cli/verify.ts"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "viem": "^2.57.13",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.6",
+    "fast-check": "^4.10.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}
