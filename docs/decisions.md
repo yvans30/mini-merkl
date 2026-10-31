@@ -14,3 +14,8 @@ JS `number` loses precision above 2^53; token amounts have 18 decimals. All amou
 
 ## Known limitations
 (TODO: fill at the end: be explicit about what this prototype does not cover.)
+
+## ADR-005 Reward engine: negative balances and window edges
+- A negative balance means the delta history is incomplete (e.g. indexer started after the user received tokens). `computeRewards` throws instead of clamping: clamping would silently distribute money on a wrong base.
+- Deltas of one user with the same timestamp are netted before the check, so a block that orders "send" before "receive" is not a false error and input order never matters.
+- A delta at `t` applies from `t`: `t <= start` builds the opening balance, `t > end` is ignored.
