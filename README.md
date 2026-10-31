@@ -33,7 +33,7 @@ flowchart LR
 - `npm run index`, `npm run distribute`, `npm run verify`
 
 ## Status
-Skeleton. Look for `TODO(n)` in `src/`, in order: 1 decode, 2 rewards, 3 merkle, 4 indexer.
+Done: 1 decode. Next, look for `TODO(n)` in `src/`: 2 rewards, 3 merkle, 4 indexer.
 
 ## Design
 See `docs/decisions.md`.
