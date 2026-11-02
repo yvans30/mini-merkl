@@ -7,7 +7,11 @@ JS `number` loses precision above 2^53; token amounts have 18 decimals. All amou
 (TODO: explain the CampaignType abstraction and what adding a protocol costs.)
 
 ## ADR-003 Sorted-pair Merkle tree
-(TODO: why sorted pairs, why publish only the root, proof size O(log n).)
+- Only the 32-byte root is published (onchain later). Each user proves their `(address, amount)` with a list of sibling hashes: O(log n) size, O(log n) verification, no need to store the whole distribution onchain.
+- Internal nodes hash the **sorted** pair, so proofs need no left/right flags (same scheme as OpenZeppelin `MerkleProof`).
+- An odd node at the end of a level is **promoted unchanged** instead of duplicated. Duplicating would let two different leaf lists share a root shape; promotion keeps the proof shorter and unambiguous.
+- Leaves are ordered by address and users must be unique, so the same rewards always give the same root.
+- Leaf = `keccak256(abi.encode(address, uint256))`, hashed **once**. OpenZeppelin's standard-merkle-tree hashes twice to prevent second-preimage attacks (an internal node, also 64 bytes, replayed as a leaf). With a single hash, such a forgery would need an internal node whose first word looks like a padded address (12 leading zero bytes), which a keccak output does not have in practice. A future onchain claim contract should use the double hash.
 
 ## ADR-004 Indexer idempotence and reorgs
 (TODO: unique key, cursor transaction, rollback depth, finality assumption.)

@@ -129,11 +129,6 @@ describe("computeRewards", () => {
   });
 });
 
-describe("merkle", () => {
-  it.todo("every generated proof verifies against the root");
-  it.todo("a tampered amount fails verification");
-});
-
 describe("indexer", () => {
   it.todo("re-running the same range does not duplicate logs");
   it.todo("a reorg rolls back and re-indexes the affected blocks");
