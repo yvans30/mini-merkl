@@ -36,7 +36,11 @@ flowchart LR
 - `npm run verify -- --user 0x.. [--file out/rewards.json]`: check a user's proof against the root (exit code 1 if not valid)
 
 ## Status
-Done: 1 decode, 2 rewards, 3 merkle, 4 indexer, CLIs. Next: second campaign type, real-chain demo, docs.
+Done: 1 decode, 2 rewards, 3 merkle, 4 indexer, CLIs, 5 second campaign type (`erc20-min-balance`). Next: real-chain demo, final docs.
+
+## Campaign types
+- `erc20-holder`: every holder, pro-rata to time-weighted balance.
+- `erc20-min-balance`: same, but a balance only counts while `>= params.minBalance` (set `"params": {"minBalance": "..."}` in campaign.json).
 
 ## Design
 See `docs/decisions.md`.

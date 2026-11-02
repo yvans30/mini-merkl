@@ -26,6 +26,8 @@ export interface Campaign {
   budget: bigint; // total reward, in smallest unit
   start: number; // unix seconds
   end: number;
+  /** Type-specific settings from campaign.json (e.g. minBalance). Strings: JSON has no bigint. */
+  params?: Record<string, string>;
 }
 
 /** One entry of the final distribution. */

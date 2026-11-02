@@ -8,7 +8,7 @@ type Hex = `0x${string}`;
 
 /** Shape of out/rewards.json. Amounts are decimal strings: JSON has no bigint. */
 export interface Distribution {
-  campaign: { id: string; chainId: number; token: Hex; budget: string; start: number; end: number; type: string };
+  campaign: { id: string; chainId: number; token: Hex; budget: string; start: number; end: number; type: string; params?: Record<string, string> };
   root: Hex;
   rewards: { user: Hex; amount: string; proof: Hex[] }[];
 }
@@ -16,7 +16,8 @@ export interface Distribution {
 /** transfers -> deltas -> rewards -> Merkle tree. Pure: the CLI does the file and DB I/O. */
 export function buildDistribution(campaign: CampaignFile, transfers: TransferLog[]): Distribution {
   const type = getCampaignType(campaign.type);
-  const deltas = transfers.flatMap((t) => type.decode(t, campaign));
+  const raw = transfers.flatMap((t) => type.decode(t, campaign));
+  const deltas = type.postProcess ? type.postProcess(raw, campaign) : raw;
   const rewards = computeRewards(campaign, deltas);
   const { root, proofs } = buildTree(rewards);
   return {

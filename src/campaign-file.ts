@@ -13,6 +13,7 @@ const campaignSchema = z
     start: z.number().int().nonnegative(),
     end: z.number().int().nonnegative(),
     type: z.string().min(1),
+    params: z.record(z.string(), z.string()).optional(),
   })
   .refine((c) => c.end > c.start, { message: "end must be after start", path: ["end"] });
 

@@ -4,7 +4,11 @@
 JS `number` loses precision above 2^53; token amounts have 18 decimals. All amounts are `bigint`, rounding is always down.
 
 ## ADR-002 Engine consumes PositionDelta, not protocol logs
-(TODO: explain the CampaignType abstraction and what adding a protocol costs.)
+- The reward engine only consumes `PositionDelta[]` (user, +/- amount, time). It knows nothing about ERC-20, pools or any protocol. A `CampaignType` is the adapter that turns protocol data into deltas.
+- **Cost of a new campaign type**: one file implementing `CampaignType` + one line in `src/campaigns/registry.ts`. `engine/`, `merkle/` and the CLIs do not change. Proven by `erc20-min-balance`.
+- `decode(log)` is stateless and per log. Rules that need history (a balance threshold) use the optional `postProcess(deltas)` hook, which rewrites the whole delta list. It must not depend on input order (same-timestamp deltas are netted first).
+- Type-specific settings live in `campaign.json` under `params` (string values, JSON has no bigint) and are validated by the type itself.
+- `erc20-min-balance`: a balance counts only while `>= params.minBalance`, below it counts as 0. This is per moment ("time spent above the threshold"), not "must stay above for the whole window". The boundary is inclusive. A negative raw balance throws, like the engine (ADR-005).
 
 ## ADR-003 Sorted-pair Merkle tree
 - Only the 32-byte root is published (onchain later). Each user proves their `(address, amount)` with a list of sibling hashes: O(log n) size, O(log n) verification, no need to store the whole distribution onchain.
