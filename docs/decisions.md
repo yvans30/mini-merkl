@@ -14,7 +14,15 @@ JS `number` loses precision above 2^53; token amounts have 18 decimals. All amou
 - Leaf = `keccak256(abi.encode(address, uint256))`, hashed **once**. OpenZeppelin's standard-merkle-tree hashes twice to prevent second-preimage attacks (an internal node, also 64 bytes, replayed as a leaf). With a single hash, such a forgery would need an internal node whose first word looks like a padded address (12 leading zero bytes), which a keccak output does not have in practice. A future onchain claim contract should use the double hash.
 
 ## ADR-004 Indexer idempotence and reorgs
-(TODO: unique key, cursor transaction, rollback depth, finality assumption.)
+- **Idempotence**: a log is identified by `(chain_id, tx_hash, log_index)` and written with `INSERT OR IGNORE`. Re-running any range, even after forcing the cursor back, leaves the DB unchanged.
+- **Cursor in the same transaction** as the rows of its range: a crash cannot leave rows without cursor or the reverse. A failure mid-run keeps the finished chunks and the next run resumes from the cursor.
+- **Bounded ranges** (`maxRange`, default 2000 blocks) because RPC providers cap `getLogs`.
+- **Finality assumption**: we only index up to `head - confirmations` (default 12). This is a probabilistic bet, not real finality: a reorg deeper than that would still hit us.
+- **Reorg detection**: we keep the hash of each range tip and of each block carrying a log, for the last `reorgDepth` blocks (default 64). Before each run we compare them, newest first, with the chain. The first match is the fork point; transfers and blocks above it are deleted and the cursor moves back, then the normal loop re-indexes. Because only some blocks are stored, the fork point can be slightly older than the real one: safe, just a bit of re-work.
+- **Deeper than the window** -> the indexer refuses to continue instead of guessing; the DB must be rebuilt.
+- **Torn reads**: if a block's hash differs from the one in the logs (reorg between `getLogs` and `getBlock`), the run aborts and nothing is written for that chunk.
+- **Injected RPC** (`ChainClient`): tests use an in-memory fake chain that can fork, so reorgs are deterministic and need no network.
+- Values are stored as decimal TEXT because SQLite integers are 64-bit and token amounts are not.
 
 ## Known limitations
 (TODO: fill at the end: be explicit about what this prototype does not cover.)

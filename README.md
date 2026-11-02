@@ -33,7 +33,7 @@ flowchart LR
 - `npm run index`, `npm run distribute`, `npm run verify`
 
 ## Status
-Done: 1 decode, 2 rewards, 3 merkle. Next, look for `TODO(n)` in `src/`: 4 indexer.
+Done: 1 decode, 2 rewards, 3 merkle, 4 indexer core. Next: CLIs (index, distribute, verify), second campaign type, docs.
 
 ## Design
 See `docs/decisions.md`.

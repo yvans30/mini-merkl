@@ -128,8 +128,3 @@ describe("computeRewards", () => {
     expect(rs.map((r) => r.amount)).toEqual([3n, 3n, 3n]);
   });
 });
-
-describe("indexer", () => {
-  it.todo("re-running the same range does not duplicate logs");
-  it.todo("a reorg rolls back and re-indexes the affected blocks");
-});
