@@ -31,12 +31,13 @@ flowchart LR
 ## Scripts
 - `npm test`: vitest (property tests with fast-check)
 - `npm run typecheck`
+- Optional Go backfill tool, same database: see [go-fetcher/README.md](./go-fetcher/README.md)
 - `npm run index`: index the token's transfers up to `head - confirmations` (config in env vars, see `.env.example`)
 - `npm run distribute -- --campaign campaign.json`: write `out/rewards.json` (see `campaign.example.json`)
 - `npm run verify -- --user 0x.. [--file out/rewards.json]`: check a user's proof against the root (exit code 1 if not valid)
 
 ## Status
-Done: 1 decode, 2 rewards, 3 merkle, 4 indexer, CLIs, 5 second campaign type (`erc20-min-balance`). Next: real-chain demo, final docs.
+Done: 1 decode, 2 rewards, 3 merkle, 4 indexer, CLIs, 5 second campaign type (`erc20-min-balance`), Go fetcher bonus. Next: real-chain demo, final docs.
 
 ## Campaign types
 - `erc20-holder`: every holder, pro-rata to time-weighted balance.

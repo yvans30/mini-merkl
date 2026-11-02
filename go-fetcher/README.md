@@ -1,3 +1,41 @@
 # go-fetcher (bonus)
-Goal: fetch block ranges in parallel (worker pool + channels + context for cancellation/timeouts) and write logs to the DB.
-Install Go first: `brew install go`.
+
+Backfills ERC-20 `Transfer` logs into the **same SQLite database** as the TypeScript indexer
+(same schema, same `INSERT OR IGNORE` + cursor-in-the-same-transaction guarantees), but fetches block
+ranges in parallel. Raw JSON-RPC over `net/http`; the only dependency is a pure-Go SQLite driver
+(`modernc.org/sqlite`, no cgo).
+
+## Run
+From the **repository root** (so `.env` and `DB_PATH` resolve like for `npm run index`):
+
+```
+go -C go-fetcher build -o ../bin/go-fetcher .
+./bin/go-fetcher [-workers 4] [-range 2000] [-retries 5] [-timeout 20s]
+```
+
+Config comes from the same env vars as the TS side: `RPC_URL`, `CHAIN_ID`, `TOKEN`, `START_BLOCK`,
+`DB_PATH`, `CONFIRMATIONS` (a `.env` file is read too). It stops at `head - CONFIRMATIONS` and resumes from
+the cursor, so it is safe to re-run or to interrupt (Ctrl-C).
+
+Typical use: backfill a long history with the fetcher, then keep following the chain with `npm run index`,
+which also does the reorg check against the block hashes the fetcher stored.
+
+Tests: `go -C go-fetcher test -race ./...`
+
+## How it works
+- **Worker pool**: a producer sends chunk numbers on a channel, N workers fetch `getLogs` + the needed blocks in parallel.
+- **Ordered commit**: workers finish in any order, but the single committer writes chunks strictly in order. The cursor
+  means "everything up to here is indexed", so it must never jump over a missing chunk. A window of `2 * workers`
+  in-flight chunks keeps memory bounded when an early chunk is slow.
+- **`context`**: Ctrl-C or the first error cancels everything (in-flight HTTP requests included). Chunks already
+  committed stay; the next run resumes after them. Each RPC attempt also has its own timeout.
+- **Retry with exponential backoff + jitter**: network errors, attempt timeouts, HTTP 429 and 5xx are retried
+  (`base * 2^n`, capped, half of it randomised so parallel workers do not retry in lockstep). Errors answered by the
+  node itself (e.g. "range too large") and other 4xx are not retried: the same request would fail the same way.
+- **Torn-read check**: if a block's hash differs from the one carried by its logs (reorg between `getLogs` and
+  `getBlock`), the chunk is refused and nothing is written.
+
+## Limits
+- No reorg *rollback* here: it relies on `CONFIRMATIONS` and leaves rollback to the TS indexer (same tables).
+- Single RPC endpoint; no rate limiting beyond the retry/backoff.
+- Blocks are fetched one by one inside a chunk (only blocks carrying logs, plus the range tip).
