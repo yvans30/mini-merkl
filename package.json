@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "index": "tsx src/cli/index.ts",
     "distribute": "tsx src/cli/distribute.ts",
-    "verify": "tsx src/cli/verify.ts"
+    "verify": "tsx src/cli/verify.ts",
+    "fake-node": "node scripts/fake-node.mjs",
+    "demo": "bash scripts/demo.sh"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

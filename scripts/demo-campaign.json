@@ -1,0 +1,9 @@
+{
+  "id": "offline-demo",
+  "chainId": 1,
+  "token": "0x7070707070707070707070707070707070707070",
+  "budget": "1000000",
+  "start": 1000,
+  "end": 1900,
+  "type": "erc20-holder"
+}

@@ -39,6 +39,13 @@ flowchart LR
 ## Status
 Done: 1 decode, 2 rewards, 3 merkle, 4 indexer, CLIs, 5 second campaign type (`erc20-min-balance`), Go fetcher bonus. Next: real-chain demo, final docs.
 
+## Offline demo
+No RPC provider needed: `npm run demo` starts a stub JSON-RPC node (`scripts/fake-node.mjs`, a fixed 100-block history with
+three Transfers), then runs `index`, `distribute` and `verify` against it on a throwaway database.
+`npm run fake-node` starts the stub alone (port 8599, `PORT` to change it), so you can also try the
+[Go fetcher](./go-fetcher/README.md) against it. It is a stub, not a real chain: it never reorgs and says nothing about
+real-provider behaviour (range limits, latency).
+
 ## Campaign types
 - `erc20-holder`: every holder, pro-rata to time-weighted balance.
 - `erc20-min-balance`: same, but a balance only counts while `>= params.minBalance` (set `"params": {"minBalance": "..."}` in campaign.json).
