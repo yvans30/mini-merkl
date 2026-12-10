@@ -37,8 +37,61 @@ flowchart LR
 - `npm run verify -- --user 0x.. [--file out/rewards.json]`: check a user's proof against the root (exit code 1 if not valid)
 
 ## Status
-Done: 1 decode, 2 rewards, 3 merkle, 4 indexer, CLIs, 5 second campaign type (`erc20-min-balance`), Go fetcher bonus. Next: real-chain demo, final docs.
+Done: 1 decode, 2 rewards, 3 merkle, 4 indexer, CLIs, 5 second campaign type (`erc20-min-balance`), Go fetcher bonus,
+6 docs, real-chain demo on Base. Not done: onchain claim contract, risk monitor, benchmark (see
+[Known limitations](./docs/decisions.md)).
 
+## Run it end to end
+```bash
+cp .env.example .env     # set RPC_URL, CHAIN_ID, TOKEN, START_BLOCK (the contract creation block)
+npm install
+npm run index            # or the Go fetcher, same database: see go-fetcher/README.md
+cp campaign.example.json out/campaign.json   # then edit: token, budget (raw units), start, end
+npm run distribute -- --campaign out/campaign.json
+npm run verify -- --user 0x5f7a4c11bde4f218f0025ef444c369d838ffa2ad
+```
+`budget` is in the token's smallest unit (18 decimals: 1000 tokens = `1000000000000000000000`).
+`start` and `end` are Unix seconds. With no provider at hand, `npm run demo` runs the same steps offline.
+
+## Example output
+Real run on Base (chain 8453), token bTSLA `0x14a5f2872396802c3cc8942a39ab3e4118ee5038`, whole history from its creation
+block, demo budget of 1000 tokens (not a real payout). 143 transfers indexed, 5 holders rewarded:
+
+| User | Reward (tokens) |
+|---|---|
+| `0x5f7a4c11bde4f218f0025ef444c369d838ffa2ad` | 999.986387745008976519 |
+| `0x1cbd4704f528cc2293b9822c6ed2eb52fdaaa845` | 0.005170880252642930 |
+| `0x498581ff718922c3f8e6a244956af099b2652b2b` | 0.004493475321190849 |
+| `0xec8eeb46…6cfe` | 0.002065547536638259 |
+| `0x44538e43…acbd` | 0.001882351880551440 |
+
+- Merkle root: `0x9d937b5ebcc3995dec6ebf606bdb6c24e26400a0f487dc052f238e003d5f3aa4`
+- Sum of rewards = budget - 3 wei (rounding down, `sum <= budget` holds); the 5 proofs verify.
+- Sanity check: the supply rebuilt from the logs (one mint of 3000, no burn) equals the onchain `totalSupply()`.
+- The split is lopsided because the data is: one holder owns almost the whole supply for almost the whole period.
+
+## Scan reports
+`go-fetcher -metrics reports/<name>.metrics.json` records the run (requests, retries, rate limits, waiting time).
+`node scripts/report.mjs <name> --db <file.db> --decimals 18 --symbol X --metrics reports/<name>.metrics.json` writes
+`reports/<name>.md` (volumetrics and performance) and rebuilds `reports/comparison.md`, one column per scan.
+
+## Pitch (3 minutes)
+Protocols pay incentives to people who hold or provide something onchain, and a payout is only credible if anyone can
+check it. This project is a small version of that pipeline.
+
+First, an indexer reads a token's `Transfer` events from a chain and stores them in SQLite. It is idempotent (re-running a
+range changes nothing), it resumes from a cursor written in the same transaction as the rows, and it detects reorgs by
+comparing stored block hashes with the chain. Second, a campaign type turns raw logs into one neutral shape, a position
+delta: this user gained or lost this amount at this time. The reward engine only knows that shape, so adding a campaign
+type (a minimum balance, for example) costs one file and leaves the engine untouched. Third, the engine splits a budget
+pro-rata to each user's time-weighted balance. Everything is `bigint` and rounds down, so the sum never exceeds the
+budget. Fourth, the result becomes a Merkle tree: only the 32-byte root needs to be published, and each user gets a proof
+of their own amount that the CLI verifies.
+
+I ran it on a real token on Base and checked the history against the chain: the supply rebuilt from the logs equals
+`totalSupply()`. The honest limits are written down: no claim contract, one provider that is trusted, only `Transfer`
+events, contracts counted as holders. A Go fetcher and per-scan reports exist because free endpoints are slow and I
+wanted to measure where the time goes.
 ## Offline demo
 No RPC provider needed: `npm run demo` starts a stub JSON-RPC node (`scripts/fake-node.mjs`, a fixed 100-block history with
 three Transfers), then runs `index`, `distribute` and `verify` against it on a throwaway database.

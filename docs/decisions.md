@@ -23,13 +23,37 @@ JS `number` loses precision above 2^53; token amounts have 18 decimals. All amou
 - **Bounded ranges** (`maxRange`, default 2000 blocks) because RPC providers cap `getLogs`.
 - **Finality assumption**: we only index up to `head - confirmations` (default 12). This is a probabilistic bet, not real finality: a reorg deeper than that would still hit us.
 - **Reorg detection**: we keep the hash of each range tip and of each block carrying a log, for the last `reorgDepth` blocks (default 64). Before each run we compare them, newest first, with the chain. The first match is the fork point; transfers and blocks above it are deleted and the cursor moves back, then the normal loop re-indexes. Because only some blocks are stored, the fork point can be slightly older than the real one: safe, just a bit of re-work.
+- **Range tips are only read near the head**: a range whose last block is more than `reorgDepth` behind the safe head would have its hash pruned right away, so we skip reading it. A long backfill therefore costs one `getLogs` per range plus one `getBlock` per block that carries a log.
+- **Two endpoints**: `BLOCK_RPC_URL` (optional) reads blocks from another node than `RPC_URL`, because free providers are uneven (wide `getLogs` ranges but pruned old blocks, or the reverse). `MAX_RANGE` sets the `getLogs` range, since providers cap it differently.
 - **Deeper than the window** -> the indexer refuses to continue instead of guessing; the DB must be rebuilt.
 - **Torn reads**: if a block's hash differs from the one in the logs (reorg between `getLogs` and `getBlock`), the run aborts and nothing is written for that chunk.
 - **Injected RPC** (`ChainClient`): tests use an in-memory fake chain that can fork, so reorgs are deterministic and need no network.
 - Values are stored as decimal TEXT because SQLite integers are 64-bit and token amounts are not.
 
 ## Known limitations
-(TODO: fill at the end: be explicit about what this prototype does not cover.)
+What this prototype does not cover, so nobody mistakes it for production software.
+
+**Data source**
+- **One chain and one provider per run.** `CHAIN_ID` comes from the config and is not checked against the node (`eth_chainId`). Logs are read from a single endpoint (optionally blocks from a second one) and trusted as is: there is no cross-check between providers.
+- **No real finality.** We index up to `head - confirmations` (default 12) and keep 64 block hashes for reorg detection. A reorg deeper than that is refused, not repaired (ADR-004).
+- **Free public endpoints are slow and uneven.** Measured on Base: one gateway allows 60 requests per minute per IP and fails about 18% of 10,000-block `getLogs` calls (a backend with a 1,000-block limit); another answers HTTP 429 without any rate-limit header. A scan of tens of millions of blocks takes hours, and the cost grows with the number of blocks that carry a log, because each one needs its own `getBlock` for the timestamp.
+- **History must be complete.** The indexer must start at the contract creation block. Starting later makes balances negative, and `computeRewards` throws instead of guessing (ADR-005). The supply reconstructed from `Transfer` logs can be compared with `totalSupply()` as a sanity check, but this is manual for now.
+
+**Reward model**
+- **Only `Transfer` logs are read.** Tokens whose balances change without a `Transfer` event (rebasing tokens) give wrong balances.
+- **Contracts are holders like any other.** An AMM pool, a vault or a bridge that holds tokens receives rewards. Only the zero address (mint/burn) is excluded. Looking through such contracts to the real owners needs a campaign type per protocol.
+- **Time resolution is one block timestamp** (seconds). Several transfers of one user in the same second are netted.
+- **Rounding dust stays unallocated.** Rewards are rounded down, so `sum(rewards) <= budget` and the remainder (a few wei in practice) is never distributed.
+- **The budget is an input, not a balance.** Nothing checks that anyone owns or has deposited it.
+
+**Distribution**
+- **No onchain claim contract.** The output is a root plus proofs, verified by the CLI only. Nothing is sent to anybody.
+- **Single-hash Merkle leaf** (ADR-003). A claim contract compatible with OpenZeppelin's standard tree would need the double hash, so the tree would have to be rebuilt.
+- **A zero reward is not a leaf**, and duplicate users are rejected: the caller must aggregate first.
+
+**Operations**
+- **One writer per database.** The TypeScript indexer and the Go fetcher share a schema and were checked to interoperate one after the other, not at the same time.
+- **No metrics service.** The Go fetcher can write a JSON report of one run (`-metrics`) and `scripts/report.mjs` turns it into a readable report and a comparison table, but nothing is exposed while the scan runs beyond a progress line.
 
 ## ADR-005 Reward engine: negative balances and window edges
 - A negative balance means the delta history is incomplete (e.g. indexer started after the user received tokens). `computeRewards` throws instead of clamping: clamping would silently distribute money on a wrong base.
