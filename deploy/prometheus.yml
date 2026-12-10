@@ -1,0 +1,10 @@
+# Prometheus asks the fetcher for its numbers every 5 seconds ("scrape") and stores them as time series.
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: go-fetcher
+    # The fetcher runs on the host (go-fetcher -metrics-addr :9100); from inside the container the host is
+    # "host.docker.internal" (see extra_hosts in docker-compose.yml).
+    static_configs:
+      - targets: ["host.docker.internal:9100"]

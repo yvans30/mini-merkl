@@ -91,6 +91,25 @@ block, demo budget of 1000 tokens (not a real payout). 143 transfers indexed, 5 
 `node scripts/report.mjs <name> --db <file.db> --decimals 18 --symbol X --metrics reports/<name>.metrics.json` writes
 `reports/<name>.md` (volumetrics and performance) and rebuilds `reports/comparison.md`, one column per scan.
 
+## Live monitoring (Prometheus + Grafana)
+The Go fetcher can expose its counters while it runs (`-metrics-addr :9100`), and [`deploy/`](./deploy) holds a local
+Prometheus + Grafana stack with a provisioned dashboard.
+
+![Grafana dashboard of the Go fetcher](./docs/img/grafana-dashboard.png)
+
+*The screenshot is a scan of the **stub node** (simulated 100 ms latency and 5% of requests answered HTTP 429), not of a
+real chain: it shows the dashboard, not the performance of a real provider.* To reproduce it without any RPC quota:
+```bash
+HEAD=30000 DELAY_MS=100 RATE_LIMIT=0.05 node scripts/fake-node.mjs &
+(cd go-fetcher && go build -o ../bin/go-fetcher .)
+RPC_URL=http://127.0.0.1:8599 CHAIN_ID=1 START_BLOCK=0 CONFIRMATIONS=0 \
+  TOKEN=0x7070707070707070707070707070707070707070 DB_PATH=/tmp/live.db \
+  ./bin/go-fetcher -workers 1 -range 10 -metrics-addr :9100 &
+docker compose -f deploy/docker-compose.yml up -d      # then open http://localhost:3000
+```
+Run it from a directory without a `.env`, or unset `BLOCK_RPC_URL`, so the fetcher does not read blocks from a real node.
+Stop with `docker compose -f deploy/docker-compose.yml down`.
+
 ## Pitch (3 minutes)
 Protocols pay incentives to people who hold or provide something onchain, and a payout is only credible if anyone can
 check it. This project is a small version of that pipeline.
