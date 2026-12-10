@@ -115,9 +115,11 @@ export async function runIndexer(
     const toBlock = fromBlock + maxRange - 1n < safeHead ? fromBlock + maxRange - 1n : safeHead;
     const logs = await client.getLogs({ token, fromBlock, toBlock });
 
-    // Fetch each needed block once: those carrying logs (for the timestamp) and the range tip
-    // (so the next run has a recent hash to compare against).
-    const needed = new Set<bigint>([toBlock, ...logs.map((l) => l.blockNumber)]);
+    // Fetch each needed block once: those carrying logs (for the timestamp) and, near the head, the range
+    // tip (so the next run has a recent hash to compare against). The tip of an old range would be pruned
+    // right away and can never be reorged, so reading it would only cost one RPC call per range.
+    const needed = new Set<bigint>(logs.map((l) => l.blockNumber));
+    if (toBlock + reorgDepth >= safeHead) needed.add(toBlock);
     const blocks = new Map<bigint, ChainBlock>();
     for (const n of needed) {
       const block = await client.getBlock(n);

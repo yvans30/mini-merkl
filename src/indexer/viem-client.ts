@@ -3,14 +3,18 @@ import type { ChainClient } from "./indexer.js";
 
 const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 
-/** Real-RPC implementation of ChainClient. Kept tiny: all the logic lives in the indexer. */
-export function viemChainClient(rpcUrl: string): ChainClient {
+/**
+ * Real-RPC implementation of ChainClient. Kept tiny: all the logic lives in the indexer.
+ * `blockRpcUrl` lets blocks be read from another node than the logs (see BLOCK_RPC_URL in config.ts).
+ */
+export function viemChainClient(rpcUrl: string, blockRpcUrl: string = rpcUrl): ChainClient {
   const client = createPublicClient({ transport: http(rpcUrl) });
+  const blockClient = blockRpcUrl === rpcUrl ? client : createPublicClient({ transport: http(blockRpcUrl) });
   return {
     getHead: () => client.getBlockNumber(),
 
     async getBlock(number) {
-      const b = await client.getBlock({ blockNumber: number }).catch(() => null);
+      const b = await blockClient.getBlock({ blockNumber: number }).catch(() => null);
       return b ? { number: b.number, hash: b.hash, parentHash: b.parentHash, timestamp: Number(b.timestamp) } : null;
     },
 

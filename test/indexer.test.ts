@@ -68,6 +68,19 @@ describe("indexer", () => {
     ]);
   });
 
+  it("only reads the range tip when it is close to the head", async () => {
+    const chain = new FakeChain(1000);
+    chain.addTransfer(5, A, B, 1n);
+    const db = openDb(":memory:");
+    await runIndexer(chain, db, { ...opts, maxRange: 100n, reorgDepth: 20n });
+    // 11 ranges (0-99, ..., 900-999, 1000-1000). Only the last two end within 20 blocks of the head, so only
+    // their tips (999 and 1000) are read, plus block 5 which carries a log (needed for its timestamp).
+    expect(chain.getBlockCalls.filter((n) => n !== 5n)).toEqual([999n, 1000n]);
+    expect(chain.getBlockCalls).toContain(5n);
+    expect(loadTransfers(db, 1, TOKEN)).toHaveLength(1);
+    expect(dump(db).cursor).toEqual([{ chain_id: 1, last_block: 1000 }]);
+  });
+
   it("a failure mid-way keeps finished chunks and resumes from the cursor", async () => {
     const chain = new FakeChain(25);
     chain.addTransfer(2, A, B, 1n);

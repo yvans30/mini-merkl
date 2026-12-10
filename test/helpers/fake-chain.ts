@@ -15,6 +15,7 @@ const hex = (n: number): Hex => `0x${n.toString(16).padStart(64, "0")}`;
 export class FakeChain implements ChainClient {
   blocks: FakeBlock[] = [];
   getLogsCalls: { fromBlock: bigint; toBlock: bigint }[] = [];
+  getBlockCalls: bigint[] = [];
   failGetLogsOnCall: number | null = null;
   private branch = 1;
   private txCounter = 0;
@@ -66,6 +67,7 @@ export class FakeChain implements ChainClient {
   }
 
   async getBlock(number: bigint): Promise<ChainBlock | null> {
+    this.getBlockCalls.push(number);
     const b = this.blocks[Number(number)];
     return b ? { number: b.number, hash: b.hash, parentHash: b.parentHash, timestamp: b.timestamp } : null;
   }

@@ -39,6 +39,28 @@ describe("config", () => {
     expect(c).toMatchObject({ CHAIN_ID: 8453, START_BLOCK: 100n, CONFIRMATIONS: 12n, DB_PATH: "mini-merkl.db" });
   });
 
+  it("accepts a separate block endpoint and a custom range", () => {
+    const c = loadConfig({
+      RPC_URL: "http://localhost:8545",
+      BLOCK_RPC_URL: "http://localhost:9545",
+      MAX_RANGE: "10000",
+      CHAIN_ID: "8453",
+      TOKEN: TOKEN,
+      START_BLOCK: "0",
+    });
+    expect(c.BLOCK_RPC_URL).toBe("http://localhost:9545");
+    expect(c.MAX_RANGE).toBe(10000n);
+    const d = loadConfig({ RPC_URL: "http://localhost:8545", CHAIN_ID: "1", TOKEN: TOKEN, START_BLOCK: "0" });
+    expect(d.BLOCK_RPC_URL).toBeUndefined();
+    expect(d.MAX_RANGE).toBe(2000n);
+  });
+
+  it("rejects a zero range", () => {
+    expect(() =>
+      loadConfig({ RPC_URL: "http://localhost:8545", CHAIN_ID: "1", TOKEN: TOKEN, START_BLOCK: "0", MAX_RANGE: "0" }),
+    ).toThrow(/Invalid configuration/);
+  });
+
   it("fails with a readable message when something is missing", () => {
     expect(() => loadConfig({})).toThrow(/Invalid configuration/);
   });
