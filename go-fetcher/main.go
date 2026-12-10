@@ -8,6 +8,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"regexp"
@@ -67,6 +68,7 @@ func run() error {
 	retries := flag.Int("retries", 5, "retries per RPC call (exponential backoff)")
 	attemptTimeout := flag.Duration("timeout", 20*time.Second, "timeout of one RPC attempt")
 	blockBatch := flag.Int("block-batch", 1, "blocks per JSON-RPC batch request for getBlock (1 = no batching; free dRPC allows 3)")
+	metricsAddr := flag.String("metrics-addr", "", "serve live Prometheus metrics on this address, e.g. :9100 (off by default)")
 	metricsPath := flag.String("metrics", "", "write a JSON report of the run (timings, RPC counters) to this file")
 	flag.Parse()
 
@@ -121,6 +123,22 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	clients := map[string]*Client{"logs": logsClient}
+	if blocksClient != logsClient {
+		clients["blocks"] = blocksClient
+	}
+	live := newLiveMetrics(clients)
+	if *metricsAddr != "" {
+		srv := &http.Server{Addr: *metricsAddr, Handler: live.Handler(), ReadHeaderTimeout: 5 * time.Second}
+		go func() {
+			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				fmt.Fprintln(os.Stderr, "warning: metrics server:", err)
+			}
+		}()
+		defer srv.Close()
+		fmt.Printf("live metrics on http://localhost%s/metrics\n", *metricsAddr)
+	}
+
 	began := time.Now()
 	lastProgress := began
 	sum, err := Run(ctx, chain, store, Config{
@@ -131,7 +149,8 @@ func run() error {
 		RangeSize:     *rangeSize,
 		Workers:       *workers,
 		ReorgDepth:    sixtyFour,
-		Progress: func(done, total, transfers int) {
+		Progress: func(done, total, transfers int, lastBlock uint64) {
+			live.Observe(done, total, transfers, lastBlock)
 			if done == total || time.Since(lastProgress) >= 30*time.Second {
 				lastProgress = time.Now()
 				fmt.Printf("%s progress %d/%d chunks (%.1f%%), %d transfers\n",

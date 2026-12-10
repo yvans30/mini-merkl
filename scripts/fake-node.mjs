@@ -2,6 +2,9 @@
 // (head 100, three ERC-20 Transfers) so the whole pipeline can be tried without an RPC provider.
 //
 //   node scripts/fake-node.mjs            # listens on 127.0.0.1:8599 (override with PORT)
+//   HEAD=20000 DELAY_MS=200 RATE_LIMIT=0.05 node scripts/fake-node.mjs
+//       # a longer chain, a simulated network latency, and 5% of requests answered HTTP 429: enough to watch
+//       # the Go fetcher's live metrics (-metrics-addr) without spending any real RPC quota.
 //
 // Only the methods used by this project are implemented: eth_blockNumber, eth_chainId,
 // eth_getBlockByNumber and eth_getLogs. It never reorgs: do not use it to test reorg handling
@@ -9,7 +12,9 @@
 import http from "node:http";
 
 const PORT = Number(process.env.PORT ?? 8599);
-const HEAD = 100;
+const HEAD = Number(process.env.HEAD ?? 100);
+const DELAY_MS = Number(process.env.DELAY_MS ?? 0); // simulated latency of every answer
+const RATE_LIMIT = Number(process.env.RATE_LIMIT ?? 0); // share of requests refused with HTTP 429 (simulation)
 
 const pad = (n, width = 64) => n.toString(16).padStart(width, "0");
 const hash = (n) => "0x" + pad(1_000_000 + n);
@@ -77,7 +82,13 @@ http
   .createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
+      if (DELAY_MS > 0) await new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+      if (Math.random() < RATE_LIMIT) {
+        res.statusCode = 429;
+        res.end();
+        return;
+      }
       const request = JSON.parse(body);
       const reply = { jsonrpc: "2.0", id: request.id };
       try {

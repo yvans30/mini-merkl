@@ -58,3 +58,19 @@ Tests: `go -C go-fetcher test -race ./...`
 dense tokens where many blocks carry a log. Default 1 (off). The free dRPC plan refuses batches of more than 3 requests
 (measured: HTTP 400), so use `-block-batch 3` there. A refused batch is an error, not retried. The effect on a real scan
 has not been measured yet.
+
+## Live metrics (Prometheus format)
+`-metrics-addr :9100` serves `http://localhost:9100/metrics` while the fetcher runs (off by default): chunks done and
+planned, the cursor, transfers indexed, and per endpoint the RPC calls, attempts, retries, errors by kind, time spent
+waiting (rate limit and backoff), latency and bytes. They are the same counters as the JSON report written by
+`-metrics` at the end of the run. The format is the plain Prometheus text format, written by hand in `prom.go`.
+
+To watch a scan without spending any real RPC quota, point the fetcher at the stub node with a simulated latency and
+some HTTP 429 answers (run from a directory without a `.env`):
+```bash
+HEAD=6000 DELAY_MS=100 RATE_LIMIT=0.05 node scripts/fake-node.mjs &
+RPC_URL=http://127.0.0.1:8599 CHAIN_ID=1 START_BLOCK=0 CONFIRMATIONS=0 \
+  TOKEN=0x7070707070707070707070707070707070707070 DB_PATH=/tmp/live.db \
+  ./bin/go-fetcher -workers 1 -range 10 -metrics-addr :9100
+curl -s localhost:9100/metrics | grep chunks
+```

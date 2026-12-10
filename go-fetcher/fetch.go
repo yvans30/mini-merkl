@@ -18,7 +18,7 @@ type Config struct {
 	ReorgDepth    uint64 // how many recent block hashes the DB keeps for the TS indexer's reorg check
 
 	// Progress, when set, is called by the committer after each committed chunk (done of total chunks).
-	Progress func(done, total int, transfers int)
+	Progress func(done, total int, transfers int, lastBlock uint64)
 }
 
 // Chunk is one bounded block range. Index gives its position so results can be committed in order.
@@ -206,7 +206,7 @@ commit:
 				sum.TipFetches++
 			}
 			if cfg.Progress != nil {
-				cfg.Progress(sum.Chunks, len(chunks), sum.Transfers)
+				cfg.Progress(sum.Chunks, len(chunks), sum.Transfers, sum.LastBlock)
 			}
 		}
 	}
