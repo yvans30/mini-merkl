@@ -121,3 +121,6 @@ real-provider behaviour (range limits, latency).
 
 ## Design
 See `docs/decisions.md`.
+
+## License
+MIT, see [LICENSE](./LICENSE).
