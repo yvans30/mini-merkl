@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -183,5 +184,155 @@ func TestGetLogsDecodesTransfersAndSkipsNFTs(t *testing.T) {
 		tr.To != "0x00000000000000000000000000000000000000bb" ||
 		tr.BlockHash != "0xab" || tr.TxHash != "0xcd" {
 		t.Errorf("unexpected transfer: %+v", tr)
+	}
+}
+
+func TestClientRetriesRangeLimitErrorsThenSucceeds(t *testing.T) {
+	// A load-balanced gateway: some backends cap the range, the next request may hit one that does not.
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) <= 2 {
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"invalid params","data":"Block range too large: maximum 1000 blocks without an access key."}}`)
+			return
+		}
+		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":[]}`)
+	}))
+	defer srv.Close()
+
+	got, err := testClient(srv.URL).GetLogs(context.Background(), "0xabc", 0, 9999)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got (%v, %v)", got, err)
+	}
+	if hits.Load() != 3 {
+		t.Errorf("hits = %d, want 3", hits.Load())
+	}
+}
+
+func TestClientGivesUpOnPersistentRangeLimitAndShowsTheDetail(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"invalid params","data":"Block range too large: maximum 50 blocks"}}`)
+	}))
+	defer srv.Close()
+
+	c := testClient(srv.URL)
+	c.MaxRetries = 10 // the rpc-error cap must stop the loop long before this
+	_, err := c.GetLogs(context.Background(), "0xabc", 0, 9999)
+	if err == nil || !strings.Contains(err.Error(), "maximum 50 blocks") {
+		t.Fatalf("err = %v, want the node's detail in the message", err)
+	}
+	if hits.Load() != 1+maxRPCErrorRetries {
+		t.Errorf("hits = %d, want %d", hits.Load(), 1+maxRPCErrorRetries)
+	}
+}
+
+func TestClientWaitsForTheAnnouncedRateLimitReset(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(1200*time.Millisecond).Unix()+1, 10))
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprint(w, `{"result":"0x1"}`)
+	}))
+	defer srv.Close()
+
+	c := testClient(srv.URL) // backoff is ~1ms here, so any real wait comes from the header
+	began := time.Now()
+	if _, err := c.BlockNumber(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(began); waited < time.Second {
+		t.Errorf("waited only %v: the reset time from the header was ignored", waited)
+	}
+	if hits.Load() != 2 {
+		t.Errorf("hits = %d, want 2", hits.Load())
+	}
+}
+
+func TestClientPausesWhenTheQuotaIsExhaustedBeforeBeingRefused(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 { // last request of the window: the server says so
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(1200*time.Millisecond).Unix()+1, 10))
+		}
+		fmt.Fprint(w, `{"result":"0x1"}`)
+	}))
+	defer srv.Close()
+
+	c := testClient(srv.URL)
+	if _, err := c.BlockNumber(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	if _, err := c.BlockNumber(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(began); waited < time.Second {
+		t.Errorf("second call waited only %v: it should pause until the window resets", waited)
+	}
+	if hits.Load() != 2 {
+		t.Errorf("hits = %d, want 2: no request should have been refused", hits.Load())
+	}
+}
+
+func TestClientRateLimitWaitIsCapped(t *testing.T) {
+	c := &Client{}
+	resp := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}}
+	resp.Header.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10))
+	c.observeRateLimit(resp)
+	if wait := time.Until(c.blockedUntil); wait > maxRateLimitWait+time.Second {
+		t.Errorf("wait = %v, want at most %v", wait, maxRateLimitWait)
+	}
+}
+
+func TestClientRetriesPrunedHistoryErrors(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"error":{"code":4444,"message":"pruned history unavailable: requested 48952120, earliest available 66000000"}}`)
+			return
+		}
+		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":[]}`)
+	}))
+	defer srv.Close()
+	if _, err := testClient(srv.URL).GetLogs(context.Background(), "0xabc", 0, 9999); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 2 {
+		t.Errorf("hits = %d, want 2", hits.Load())
+	}
+}
+
+func TestClientStatsCountCallsRetriesAndFailureKinds(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch hits.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Block range too large"}}`)
+		default:
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":"0x64"}`)
+		}
+	}))
+	defer srv.Close()
+
+	c := testClient(srv.URL)
+	if _, err := c.BlockNumber(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := c.Stats()
+	if s.Calls["eth_blockNumber"] != 1 || s.Attempts != 3 || s.Retries != 2 {
+		t.Errorf("calls=%v attempts=%d retries=%d, want 1 call, 3 attempts, 2 retries", s.Calls, s.Attempts, s.Retries)
+	}
+	if s.HTTP5xx != 1 || s.RPCRangeErrors != 1 || s.HTTP429 != 0 {
+		t.Errorf("5xx=%d rangeErrors=%d 429=%d, want 1, 1, 0", s.HTTP5xx, s.RPCRangeErrors, s.HTTP429)
+	}
+	if s.ResponseBytes == 0 || s.LatencyTotalMs < 0 {
+		t.Errorf("bytes=%d latency=%d", s.ResponseBytes, s.LatencyTotalMs)
 	}
 }

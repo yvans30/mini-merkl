@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -53,6 +54,125 @@ type Client struct {
 	BaseDelay      time.Duration // first backoff step
 	MaxDelay       time.Duration // backoff cap
 	AttemptTimeout time.Duration // timeout of ONE attempt (the caller's ctx bounds the whole call)
+
+	// Rate limiting announced by the server (X-RateLimit-* / Retry-After headers): when the quota is used up,
+	// every call (from any worker) waits until the window resets instead of being refused and backing off blindly.
+	mu           sync.Mutex
+	blockedUntil time.Time
+
+	stats stats // counters for the end-of-run metrics report
+}
+
+// Stats is a snapshot of what one Client did during a run. Counters are for comparing scans (providers,
+// ranges, worker counts) with each other; they never influence the behaviour of the fetcher.
+type Stats struct {
+	Calls           map[string]int64 `json:"calls"`           // logical calls per RPC method
+	Attempts        int64            `json:"attempts"`        // HTTP requests actually sent (calls + retries)
+	Retries         int64            `json:"retries"`         // attempts beyond the first of a call
+	HTTP429         int64            `json:"http429"`         // rate limited
+	HTTP5xx         int64            `json:"http5xx"`         // server errors
+	RPCRangeErrors  int64            `json:"rpcRangeErrors"`  // backend-dependent errors (range too large, pruned...)
+	RPCOtherErrors  int64            `json:"rpcOtherErrors"`  // other errors answered by the node
+	Timeouts        int64            `json:"timeouts"`        // attempts that hit the per-attempt timeout
+	NetworkErrors   int64            `json:"networkErrors"`   // connection reset, truncated body, bad JSON...
+	RateLimitWaitMs int64            `json:"rateLimitWaitMs"` // time spent waiting for a server-announced reset
+	BackoffWaitMs   int64            `json:"backoffWaitMs"`   // time spent in exponential backoff between retries
+	LatencyTotalMs  int64            `json:"latencyTotalMs"`  // sum of the duration of every attempt
+	LatencyMaxMs    int64            `json:"latencyMaxMs"`    // slowest attempt
+	ResponseBytes   int64            `json:"responseBytes"`   // bytes read from successful (HTTP 200) responses
+}
+
+type stats struct {
+	mu sync.Mutex
+	s  Stats
+}
+
+func (st *stats) update(f func(s *Stats)) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	f(&st.s)
+}
+
+// Stats returns a copy of the counters so far.
+func (c *Client) Stats() Stats {
+	c.stats.mu.Lock()
+	defer c.stats.mu.Unlock()
+	out := c.stats.s
+	out.Calls = make(map[string]int64, len(c.stats.s.Calls))
+	for k, v := range c.stats.s.Calls {
+		out.Calls[k] = v
+	}
+	return out
+}
+
+func (c *Client) recordFailure(err error) {
+	var re *rpcError
+	var he *httpStatusError
+	c.stats.update(func(s *Stats) {
+		switch {
+		case errors.As(err, &re):
+			if re.isBackendDependent() {
+				s.RPCRangeErrors++
+			} else {
+				s.RPCOtherErrors++
+			}
+		case errors.As(err, &he):
+			if he.Code == http.StatusTooManyRequests {
+				s.HTTP429++
+			} else if he.Code >= 500 {
+				s.HTTP5xx++
+			}
+		case errors.Is(err, context.DeadlineExceeded):
+			s.Timeouts++
+		default:
+			s.NetworkErrors++
+		}
+	})
+}
+
+// maxRateLimitWait caps a server-announced wait, so a bogus header cannot freeze the fetcher.
+const maxRateLimitWait = 2 * time.Minute
+
+func (c *Client) waitForRateLimit(ctx context.Context) error {
+	c.mu.Lock()
+	until := c.blockedUntil
+	c.mu.Unlock()
+	if d := time.Until(until); d > 0 {
+		began := time.Now()
+		err := sleepCtx(ctx, d)
+		c.stats.update(func(s *Stats) { s.RateLimitWaitMs += time.Since(began).Milliseconds() })
+		return err
+	}
+	return nil
+}
+
+// observeRateLimit records when the quota resets, if the response says it is used up (HTTP 429, or
+// X-RateLimit-Remaining: 0). X-RateLimit-Reset is an absolute Unix time in seconds (or a delay in seconds).
+func (c *Client) observeRateLimit(resp *http.Response) {
+	exhausted := resp.StatusCode == http.StatusTooManyRequests || resp.Header.Get("X-RateLimit-Remaining") == "0"
+	if !exhausted {
+		return
+	}
+	var wait time.Duration
+	if n, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+		if n > 1_000_000_000 {
+			wait = time.Until(time.Unix(n, 0))
+		} else {
+			wait = time.Duration(n) * time.Second
+		}
+	}
+	if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
+		wait = max(wait, time.Duration(n)*time.Second)
+	}
+	if wait <= 0 {
+		return
+	}
+	until := time.Now().Add(min(wait, maxRateLimitWait) + 100*time.Millisecond)
+	c.mu.Lock()
+	if until.After(c.blockedUntil) {
+		c.blockedUntil = until
+	}
+	c.mu.Unlock()
 }
 
 func NewClient(url string) *Client {
@@ -66,14 +186,38 @@ func NewClient(url string) *Client {
 	}
 }
 
-// rpcError is an error answered by the node (bad params, range too large...). Retrying the same
-// request gives the same answer, so it is NOT retried.
+// rpcError is an error answered by the node (bad params, range too large...). For a single node, retrying
+// the same request gives the same answer, so by default it is NOT retried. The exception is a range-limit
+// error (see isBackendDependent): gateways spread requests over several backends with different limits.
 type rpcError struct {
-	Code    int
-	Message string
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
 }
 
-func (e *rpcError) Error() string { return fmt.Sprintf("rpc error %d: %s", e.Code, e.Message) }
+func (e *rpcError) Error() string {
+	msg := fmt.Sprintf("rpc error %d: %s", e.Code, e.Message)
+	var detail string
+	if len(e.Data) > 0 && json.Unmarshal(e.Data, &detail) == nil && detail != "" {
+		msg += " (" + detail + ")"
+	}
+	return msg
+}
+
+// maxRPCErrorRetries caps the retries of backend-dependent errors. Against a single strict node they fail every
+// time, so we must not retry forever. Against a load-balanced gateway they fail at random: measured ~18% of
+// 10000-block requests on one free gateway, so 3 retries would still abort a long scan a few times
+// (0.18^4 per range, over ~4000 ranges) while 8 make it practically never (0.18^9).
+const maxRPCErrorRetries = 8
+
+// isBackendDependent recognises errors a load-balanced gateway can answer on one backend and not on the
+// next: "block range too large" (observed: "maximum 1000 blocks without an access key") and "pruned history"
+// (a backend without old blocks, observed once in ~1800 requests). The same request then succeeds on retry.
+func (e *rpcError) isBackendDependent() bool {
+	text := strings.ToLower(e.Error())
+	return strings.Contains(text, "range") || strings.Contains(text, "blocks without") ||
+		strings.Contains(text, "pruned") || strings.Contains(text, "history unavailable")
+}
 
 type httpStatusError struct{ Code int }
 
@@ -82,7 +226,7 @@ func (e *httpStatusError) Error() string { return fmt.Sprintf("http status %d", 
 func retryable(err error) bool {
 	var re *rpcError
 	if errors.As(err, &re) {
-		return false
+		return re.isBackendDependent()
 	}
 	var he *httpStatusError
 	if errors.As(err, &he) {
@@ -113,22 +257,49 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 func (c *Client) call(ctx context.Context, method string, params []any, out any) error {
 	var lastErr error
+	rpcErrors := 0
+	c.stats.update(func(s *Stats) {
+		if s.Calls == nil {
+			s.Calls = map[string]int64{}
+		}
+		s.Calls[method]++
+	})
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if attempt > 0 {
 			// Jitter ("equal jitter": half fixed, half random) so parallel workers that failed together
 			// do not all retry at the same instant.
 			d := c.backoff(attempt - 1)
 			d = d/2 + time.Duration(rand.Int64N(int64(d/2)+1))
+			c.stats.update(func(s *Stats) { s.Retries++; s.BackoffWaitMs += d.Milliseconds() })
 			if err := sleepCtx(ctx, d); err != nil {
 				return err
 			}
 		}
+		if err := c.waitForRateLimit(ctx); err != nil {
+			return err
+		}
+		began := time.Now()
 		err := c.once(ctx, method, params, out)
+		took := time.Since(began).Milliseconds()
+		c.stats.update(func(s *Stats) {
+			s.Attempts++
+			s.LatencyTotalMs += took
+			s.LatencyMaxMs = max(s.LatencyMaxMs, took)
+		})
 		if err == nil {
 			return nil
 		}
+		if ctx.Err() == nil {
+			c.recordFailure(err)
+		}
 		if ctx.Err() != nil || !retryable(err) {
 			return err
+		}
+		var re *rpcError
+		if errors.As(err, &re) {
+			if rpcErrors++; rpcErrors > maxRPCErrorRetries {
+				return err
+			}
 		}
 		lastErr = err
 	}
@@ -153,6 +324,7 @@ func (c *Client) once(ctx context.Context, method string, params []any, out any)
 		return err
 	}
 	defer resp.Body.Close()
+	c.observeRateLimit(resp)
 	if resp.StatusCode != http.StatusOK {
 		io.Copy(io.Discard, resp.Body)
 		return &httpStatusError{Code: resp.StatusCode}
@@ -162,13 +334,26 @@ func (c *Client) once(ctx context.Context, method string, params []any, out any)
 		Result json.RawMessage `json:"result"`
 		Error  *rpcError       `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	counter := &countingReader{r: resp.Body}
+	defer func() { c.stats.update(func(s *Stats) { s.ResponseBytes += counter.n }) }()
+	if err := json.NewDecoder(counter).Decode(&parsed); err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}
 	if parsed.Error != nil {
 		return parsed.Error
 	}
 	return json.Unmarshal(parsed.Result, out)
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 func quantity(n uint64) string { return "0x" + strconv.FormatUint(n, 16) }
@@ -262,4 +447,19 @@ func (c *Client) GetLogs(ctx context.Context, token string, from, to uint64) ([]
 func topicToAddress(topic string) string {
 	t := strings.ToLower(strings.TrimPrefix(topic, "0x"))
 	return "0x" + t[len(t)-40:]
+}
+
+// splitChain reads logs and the head from one node and blocks from another. Free "logs" endpoints often
+// prune old blocks while others keep them, so history may need two different nodes (BLOCK_RPC_URL).
+type splitChain struct {
+	logs   Chain
+	blocks Chain
+}
+
+func (s splitChain) BlockNumber(ctx context.Context) (uint64, error) { return s.logs.BlockNumber(ctx) }
+func (s splitChain) GetLogs(ctx context.Context, token string, from, to uint64) ([]Transfer, error) {
+	return s.logs.GetLogs(ctx, token, from, to)
+}
+func (s splitChain) GetBlock(ctx context.Context, n uint64) (*Block, error) {
+	return s.blocks.GetBlock(ctx, n)
 }

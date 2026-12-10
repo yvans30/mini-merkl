@@ -14,7 +14,12 @@ go -C go-fetcher build -o ../bin/go-fetcher .
 ```
 
 Config comes from the same env vars as the TS side: `RPC_URL`, `CHAIN_ID`, `TOKEN`, `START_BLOCK`,
-`DB_PATH`, `CONFIRMATIONS` (a `.env` file is read too). It stops at `head - CONFIRMATIONS` and resumes from
+`DB_PATH`, `CONFIRMATIONS`, plus the optional `BLOCK_RPC_URL` and `MAX_RANGE` (a `.env` file is read too).
+`-range` overrides `MAX_RANGE`.
+
+Free RPC endpoints are uneven for history: one may serve wide `getLogs` ranges but prune old blocks, another keeps
+old blocks but caps `getLogs` at 100 blocks. `BLOCK_RPC_URL` lets blocks (timestamps) be read from a different node
+than the logs and the head. It stops at `head - CONFIRMATIONS` and resumes from
 the cursor, so it is safe to re-run or to interrupt (Ctrl-C).
 
 Typical use: backfill a long history with the fetcher, then keep following the chain with `npm run index`,
@@ -31,11 +36,19 @@ Tests: `go -C go-fetcher test -race ./...`
   committed stay; the next run resumes after them. Each RPC attempt also has its own timeout.
 - **Retry with exponential backoff + jitter**: network errors, attempt timeouts, HTTP 429 and 5xx are retried
   (`base * 2^n`, capped, half of it randomised so parallel workers do not retry in lockstep). Errors answered by the
-  node itself (e.g. "range too large") and other 4xx are not retried: the same request would fail the same way.
+  node itself (bad params...) and other 4xx are not retried: the same request would fail the same way.
+  One exception: "block range too large" and "pruned history" errors are retried (up to 8 times). Some gateways
+  spread requests over backends with different limits or different amounts of history, so the same request can fail
+  and then pass (measured on one free gateway: ~18% of 10000-block requests, and once in ~1800 a backend without old
+  blocks). A node that really has that limit still fails after 8 tries, with its message shown.
+- **Server rate limits**: `X-RateLimit-Remaining`/`-Reset` and `Retry-After` are honoured. When the quota is used up
+  (or on a 429), all workers wait until the window resets instead of being refused and backing off blindly. A free
+  gateway measured at 60 requests per minute makes a 4000-range backfill take over an hour: use `-workers 1` there.
 - **Torn-read check**: if a block's hash differs from the one carried by its logs (reorg between `getLogs` and
   `getBlock`), the chunk is refused and nothing is written.
 
 ## Limits
 - No reorg *rollback* here: it relies on `CONFIRMATIONS` and leaves rollback to the TS indexer (same tables).
 - Single RPC endpoint; no rate limiting beyond the retry/backoff.
-- Blocks are fetched one by one inside a chunk (only blocks carrying logs, plus the range tip).
+- Blocks are fetched one by one inside a chunk: only blocks carrying logs, plus the range tip when that tip is within
+  `reorgDepth` blocks of the safe head. Older tips are skipped: they would be pruned immediately and never reorged.

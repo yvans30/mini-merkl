@@ -21,8 +21,9 @@ type fakeChain struct {
 	failFrom   uint64 // getLogs starting at this block fails (0 = never)
 	hashSuffix string // changes the block hashes seen by getBlock (simulates a reorg after getLogs)
 
-	mu       sync.Mutex
-	logCalls []uint64
+	mu         sync.Mutex
+	logCalls   []uint64
+	blockCalls []uint64
 }
 
 func hashOf(n uint64) string { return fmt.Sprintf("0x%064x", 1_000_000+n) }
@@ -30,6 +31,9 @@ func hashOf(n uint64) string { return fmt.Sprintf("0x%064x", 1_000_000+n) }
 func (f *fakeChain) BlockNumber(ctx context.Context) (uint64, error) { return f.head, nil }
 
 func (f *fakeChain) GetBlock(ctx context.Context, n uint64) (*Block, error) {
+	f.mu.Lock()
+	f.blockCalls = append(f.blockCalls, n)
+	f.mu.Unlock()
 	h := hashOf(n)
 	if f.hashSuffix != "" {
 		h = h[:len(h)-len(f.hashSuffix)] + f.hashSuffix
@@ -321,5 +325,53 @@ func TestRunPrunesOldBlocks(t *testing.T) {
 	store.db.QueryRow("SELECT MIN(block_number) FROM blocks").Scan(&oldest)
 	if oldest <= 300-20-50 {
 		t.Errorf("oldest stored block = %d: pruning did not run", oldest)
+	}
+}
+
+func TestRunOnlyReadsRangeTipsCloseToTheHead(t *testing.T) {
+	chain := chainWithTransfers(1000)
+	store := newStore(t)
+	c := cfg()
+	c.RangeSize = 100
+	c.ReorgDepth = 20
+	if _, err := Run(context.Background(), chain, store, c); err != nil {
+		t.Fatal(err)
+	}
+	// Ranges 0-99 ... 900-999 and 1000-1000. Only the last two end within 20 blocks of the head, so only
+	// their tips are read; every other getBlock is for a block that carries a log (timestamp).
+	tips := map[uint64]bool{999: true, 1000: true}
+	for _, n := range chain.blockCalls {
+		if n%7 != 0 && !tips[n] {
+			t.Errorf("getBlock(%d): neither a log block nor a recent tip", n)
+		}
+	}
+	for tip := range tips {
+		found := false
+		for _, n := range chain.blockCalls {
+			found = found || n == tip
+		}
+		if !found && tip%7 != 0 {
+			t.Errorf("tip %d was not read", tip)
+		}
+	}
+}
+
+func TestSplitChainReadsBlocksFromTheOtherNode(t *testing.T) {
+	logsNode := chainWithTransfers(60) // serves head + logs, but must never be asked for a block
+	logsNode.hashSuffix = "dead"       // would make any block read from it disagree with the logs
+	blocksNode := chainWithTransfers(60)
+	store := newStore(t)
+
+	if _, err := Run(context.Background(), splitChain{logs: logsNode, blocks: blocksNode}, store, cfg()); err != nil {
+		t.Fatal(err)
+	}
+	if len(logsNode.blockCalls) != 0 {
+		t.Errorf("logs node was asked for blocks: %v", logsNode.blockCalls)
+	}
+	if len(blocksNode.blockCalls) == 0 {
+		t.Error("blocks node was never used")
+	}
+	if got := countRows(t, store, "transfers"); got != 9 { // blocks 0,7,...,56
+		t.Errorf("transfers = %d, want 9", got)
 	}
 }

@@ -15,6 +15,9 @@ type Config struct {
 	RangeSize     uint64 // blocks per getLogs call (providers cap this)
 	Workers       int
 	ReorgDepth    uint64 // how many recent block hashes the DB keeps for the TS indexer's reorg check
+
+	// Progress, when set, is called by the committer after each committed chunk (done of total chunks).
+	Progress func(done, total int, transfers int)
 }
 
 // Chunk is one bounded block range. Index gives its position so results can be committed in order.
@@ -34,6 +37,12 @@ type Summary struct {
 	Chunks    int
 	Transfers int
 	LastBlock uint64 // cursor after the run (valid when Chunks > 0)
+
+	// What the run was asked to do, for the metrics report.
+	Planned    int    // chunks planned
+	FromBlock  uint64 // first block of the plan
+	SafeHead   uint64 // head - confirmations at the start of the run
+	TipFetches int    // chunks that also read their tip block (close to the head)
 }
 
 // planChunks cuts [from, to] into consecutive ranges of at most size blocks.
@@ -53,14 +62,18 @@ func planChunks(from, to, size uint64) []Chunk {
 	return chunks
 }
 
-// fetchChunk gets the logs of a range plus the blocks we need: those carrying logs (timestamps) and the
-// range tip (a recent hash for the reorg check). Each block is fetched once.
-func fetchChunk(ctx context.Context, chain Chain, token string, c Chunk) (*Fetched, error) {
+// fetchChunk gets the logs of a range plus the blocks we need: those carrying logs (timestamps) and, when
+// withTip is set, the range tip (a recent hash for the TS indexer's reorg check). Each block is fetched once.
+// Old ranges skip the tip: it would be pruned right away, and it costs one RPC call per range.
+func fetchChunk(ctx context.Context, chain Chain, token string, c Chunk, withTip bool) (*Fetched, error) {
 	logs, err := chain.GetLogs(ctx, token, c.From, c.To)
 	if err != nil {
 		return nil, fmt.Errorf("getLogs %d-%d: %w", c.From, c.To, err)
 	}
-	needed := map[uint64]struct{}{c.To: {}}
+	needed := map[uint64]struct{}{}
+	if withTip {
+		needed[c.To] = struct{}{}
+	}
 	for _, l := range logs {
 		needed[l.BlockNumber] = struct{}{}
 	}
@@ -115,6 +128,7 @@ func Run(ctx context.Context, chain Chain, store *Store, cfg Config) (Summary, e
 		return sum, nil
 	}
 	chunks := planChunks(next, safeHead, max(cfg.RangeSize, 1))
+	sum.Planned, sum.FromBlock, sum.SafeHead = len(chunks), next, safeHead
 
 	parent := ctx
 	ctx, cancel := context.WithCancel(parent)
@@ -149,7 +163,8 @@ func Run(ctx context.Context, chain Chain, store *Store, cfg Config) (Summary, e
 		go func() { // worker
 			defer wg.Done()
 			for c := range jobs {
-				f, err := fetchChunk(ctx, chain, cfg.Token, c)
+				withTip := c.To+cfg.ReorgDepth >= safeHead
+				f, err := fetchChunk(ctx, chain, cfg.Token, c, withTip)
 				select {
 				case results <- outcome{fetched: f, err: err}:
 				case <-ctx.Done():
@@ -181,6 +196,12 @@ commit:
 			sum.Chunks++
 			sum.Transfers += len(f.Transfers)
 			sum.LastBlock = f.Chunk.To
+			if f.Chunk.To+cfg.ReorgDepth >= safeHead {
+				sum.TipFetches++
+			}
+			if cfg.Progress != nil {
+				cfg.Progress(sum.Chunks, len(chunks), sum.Transfers)
+			}
 		}
 	}
 	cancel()
