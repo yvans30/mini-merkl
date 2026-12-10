@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -334,5 +335,87 @@ func TestClientStatsCountCallsRetriesAndFailureKinds(t *testing.T) {
 	}
 	if s.ResponseBytes == 0 || s.LatencyTotalMs < 0 {
 		t.Errorf("bytes=%d latency=%d", s.ResponseBytes, s.LatencyTotalMs)
+	}
+}
+
+// blockBatchServer answers JSON-RPC batches of getBlockByNumber in REVERSE order, to check that answers are
+// matched by id and not by position. It counts the HTTP requests it receives.
+func blockBatchServer(hits *atomic.Int32, maxBatch int) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		var reqs []struct {
+			ID     int   `json:"id"`
+			Params []any `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&reqs); err != nil {
+			http.Error(w, "not a batch", http.StatusBadRequest)
+			return
+		}
+		if len(reqs) > maxBatch {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var items []string
+		for i := len(reqs) - 1; i >= 0; i-- {
+			n, _ := parseQuantity(reqs[i].Params[0].(string))
+			items = append(items, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":{"hash":"0xH%d","parentHash":"0xP%d","timestamp":"0x%x"}}`,
+				reqs[i].ID, n, n, 1000+n))
+		}
+		fmt.Fprintf(w, "[%s]", strings.Join(items, ","))
+	}))
+}
+
+func TestGetBlocksBatchesRequestsAndMatchesAnswersById(t *testing.T) {
+	var hits atomic.Int32
+	srv := blockBatchServer(&hits, 3)
+	defer srv.Close()
+	c := testClient(srv.URL)
+	c.BlockBatch = 3
+
+	blocks, err := c.GetBlocks(context.Background(), []uint64{10, 11, 12, 13, 14})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 2 {
+		t.Errorf("%d HTTP requests for 5 blocks with batch 3, want 2", hits.Load())
+	}
+	for i, b := range blocks {
+		n := uint64(10 + i)
+		if b.Number != n || b.Timestamp != 1000+n || b.Hash != fmt.Sprintf("0xh%d", n) {
+			t.Errorf("block %d: got %+v", i, b)
+		}
+	}
+	if got := c.Stats().BatchedBlocks; got != 5 {
+		t.Errorf("batchedBlocks = %d, want 5", got)
+	}
+}
+
+func TestGetBlocksWithoutBatchSendsOneRequestPerBlock(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"hash":"0xAA","parentHash":"0xBB","timestamp":"0x5"}}`)
+	}))
+	defer srv.Close()
+	c := testClient(srv.URL) // BlockBatch = 0: batching off
+	if _, err := c.GetBlocks(context.Background(), []uint64{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 3 {
+		t.Errorf("%d requests, want 3", hits.Load())
+	}
+}
+
+func TestGetBlocksRefusedBatchIsNotRetried(t *testing.T) {
+	var hits atomic.Int32
+	srv := blockBatchServer(&hits, 1) // the provider refuses batches of more than 1
+	defer srv.Close()
+	c := testClient(srv.URL)
+	c.BlockBatch = 3
+	if _, err := c.GetBlocks(context.Background(), []uint64{1, 2, 3}); err == nil {
+		t.Fatal("expected an error")
+	}
+	if hits.Load() != 1 {
+		t.Errorf("%d requests, want 1: HTTP 400 must not be retried", hits.Load())
 	}
 }

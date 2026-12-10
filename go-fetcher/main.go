@@ -66,6 +66,7 @@ func run() error {
 	rangeSize := flag.Uint64("range", envRange, "blocks per getLogs call (default: MAX_RANGE or 2000)")
 	retries := flag.Int("retries", 5, "retries per RPC call (exponential backoff)")
 	attemptTimeout := flag.Duration("timeout", 20*time.Second, "timeout of one RPC attempt")
+	blockBatch := flag.Int("block-batch", 1, "blocks per JSON-RPC batch request for getBlock (1 = no batching; free dRPC allows 3)")
 	metricsPath := flag.String("metrics", "", "write a JSON report of the run (timings, RPC counters) to this file")
 	flag.Parse()
 
@@ -105,6 +106,7 @@ func run() error {
 		c := NewClient(url)
 		c.MaxRetries = *retries
 		c.AttemptTimeout = *attemptTimeout
+		c.BlockBatch = *blockBatch
 		return c
 	}
 	logsClient := configure(rpcURL)
@@ -142,7 +144,7 @@ func run() error {
 		report := runReport{
 			StartedAt: began.UTC().Format(time.RFC3339), DurationSeconds: elapsed.Seconds(), Completed: err == nil,
 			ChainID: chainID, Token: strings.ToLower(token), StartBlock: start,
-			RangeSize: *rangeSize, Workers: *workers, Retries: *retries, AttemptTimeoutSeconds: attemptTimeout.Seconds(),
+			RangeSize: *rangeSize, BlockBatch: *blockBatch, Workers: *workers, Retries: *retries, AttemptTimeoutSeconds: attemptTimeout.Seconds(),
 			LogsEndpoint: hostOf(rpcURL), BlocksEndpoint: hostOf(os.Getenv("BLOCK_RPC_URL")),
 			Chunks: sum.Chunks, ChunksPlanned: sum.Planned, Transfers: sum.Transfers,
 			FromBlock: sum.FromBlock, SafeHead: sum.SafeHead, LastBlock: sum.LastBlock, TipFetches: sum.TipFetches,

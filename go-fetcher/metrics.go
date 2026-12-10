@@ -19,6 +19,7 @@ type runReport struct {
 	StartBlock            uint64  `json:"startBlock"`
 	RangeSize             uint64  `json:"rangeSize"`
 	Workers               int     `json:"workers"`
+	BlockBatch            int     `json:"blockBatch"`
 	Retries               int     `json:"retries"`
 	AttemptTimeoutSeconds float64 `json:"attemptTimeoutSeconds"`
 	LogsEndpoint          string  `json:"logsEndpoint"`

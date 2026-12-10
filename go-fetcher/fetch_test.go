@@ -375,3 +375,32 @@ func TestSplitChainReadsBlocksFromTheOtherNode(t *testing.T) {
 		t.Errorf("transfers = %d, want 9", got)
 	}
 }
+
+// batchChain is a fakeChain that also reads blocks in batches, recording the size of each batch.
+type batchChain struct {
+	*fakeChain
+	batches []int
+}
+
+func (b *batchChain) GetBlocks(ctx context.Context, numbers []uint64) ([]*Block, error) {
+	b.batches = append(b.batches, len(numbers))
+	out := make([]*Block, 0, len(numbers))
+	for _, n := range numbers {
+		blk, err := b.fakeChain.GetBlock(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, blk)
+	}
+	return out, nil
+}
+
+func TestFetchChunkReadsBlocksThroughTheBatchAPIWhenAvailable(t *testing.T) {
+	chain := &batchChain{fakeChain: chainWithTransfers(100)}
+	if _, err := fetchChunk(context.Background(), chain, "0xtoken", Chunk{From: 0, To: 99}, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(chain.batches) != 1 {
+		t.Fatalf("batches = %v, want one call covering every block of the chunk", chain.batches)
+	}
+}

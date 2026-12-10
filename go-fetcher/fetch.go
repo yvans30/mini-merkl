@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -77,13 +78,18 @@ func fetchChunk(ctx context.Context, chain Chain, token string, c Chunk, withTip
 	for _, l := range logs {
 		needed[l.BlockNumber] = struct{}{}
 	}
-	blocks := make(map[uint64]*Block, len(needed))
+	numbers := make([]uint64, 0, len(needed))
 	for n := range needed {
-		b, err := chain.GetBlock(ctx, n)
-		if err != nil {
-			return nil, fmt.Errorf("getBlock %d: %w", n, err)
-		}
-		blocks[n] = b
+		numbers = append(numbers, n)
+	}
+	slices.Sort(numbers)
+	got, err := getBlocks(ctx, chain, numbers)
+	if err != nil {
+		return nil, fmt.Errorf("getBlock (%d blocks from %d): %w", len(numbers), c.From, err)
+	}
+	blocks := make(map[uint64]*Block, len(numbers))
+	for i, n := range numbers {
+		blocks[n] = got[i]
 	}
 	// A reorg between getLogs and getBlock would mix two versions of the chain: refuse the chunk.
 	for _, l := range logs {

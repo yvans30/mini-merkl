@@ -54,6 +54,7 @@ type Client struct {
 	BaseDelay      time.Duration // first backoff step
 	MaxDelay       time.Duration // backoff cap
 	AttemptTimeout time.Duration // timeout of ONE attempt (the caller's ctx bounds the whole call)
+	BlockBatch     int           // blocks per JSON-RPC batch in GetBlocks (<= 1: no batching)
 
 	// Rate limiting announced by the server (X-RateLimit-* / Retry-After headers): when the quota is used up,
 	// every call (from any worker) waits until the window resets instead of being refused and backing off blindly.
@@ -79,6 +80,7 @@ type Stats struct {
 	BackoffWaitMs   int64            `json:"backoffWaitMs"`   // time spent in exponential backoff between retries
 	LatencyTotalMs  int64            `json:"latencyTotalMs"`  // sum of the duration of every attempt
 	LatencyMaxMs    int64            `json:"latencyMaxMs"`    // slowest attempt
+	BatchedBlocks   int64            `json:"batchedBlocks"`   // blocks fetched through batch requests
 	ResponseBytes   int64            `json:"responseBytes"`   // bytes read from successful (HTTP 200) responses
 }
 
@@ -256,13 +258,37 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 }
 
 func (c *Client) call(ctx context.Context, method string, params []any, out any) error {
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	if err != nil {
+		return err
+	}
+	return c.retry(ctx, method, func(ctx context.Context) error {
+		return c.send(ctx, body, func(r io.Reader) error {
+			var parsed struct {
+				Result json.RawMessage `json:"result"`
+				Error  *rpcError       `json:"error"`
+			}
+			if err := json.NewDecoder(r).Decode(&parsed); err != nil {
+				return fmt.Errorf("decode response: %w", err)
+			}
+			if parsed.Error != nil {
+				return parsed.Error
+			}
+			return json.Unmarshal(parsed.Result, out)
+		})
+	})
+}
+
+// retry runs one logical call (a single request or a batch) with the retry, backoff and rate-limit policy.
+// label names the call in the error message and in the metrics.
+func (c *Client) retry(ctx context.Context, label string, do func(ctx context.Context) error) error {
 	var lastErr error
 	rpcErrors := 0
 	c.stats.update(func(s *Stats) {
 		if s.Calls == nil {
 			s.Calls = map[string]int64{}
 		}
-		s.Calls[method]++
+		s.Calls[label]++
 	})
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if attempt > 0 {
@@ -279,7 +305,7 @@ func (c *Client) call(ctx context.Context, method string, params []any, out any)
 			return err
 		}
 		began := time.Now()
-		err := c.once(ctx, method, params, out)
+		err := do(ctx)
 		took := time.Since(began).Milliseconds()
 		c.stats.update(func(s *Stats) {
 			s.Attempts++
@@ -303,17 +329,14 @@ func (c *Client) call(ctx context.Context, method string, params []any, out any)
 		}
 		lastErr = err
 	}
-	return fmt.Errorf("%s: giving up after %d attempts: %w", method, c.MaxRetries+1, lastErr)
+	return fmt.Errorf("%s: giving up after %d attempts: %w", label, c.MaxRetries+1, lastErr)
 }
 
-func (c *Client) once(ctx context.Context, method string, params []any, out any) error {
+// send posts one HTTP request with the per-attempt timeout and hands the body of a 200 answer to decode.
+func (c *Client) send(ctx context.Context, body []byte, decode func(io.Reader) error) error {
 	ctx, cancel := context.WithTimeout(ctx, c.AttemptTimeout)
 	defer cancel()
 
-	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-	if err != nil {
-		return err
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -329,20 +352,9 @@ func (c *Client) once(ctx context.Context, method string, params []any, out any)
 		io.Copy(io.Discard, resp.Body)
 		return &httpStatusError{Code: resp.StatusCode}
 	}
-
-	var parsed struct {
-		Result json.RawMessage `json:"result"`
-		Error  *rpcError       `json:"error"`
-	}
 	counter := &countingReader{r: resp.Body}
 	defer func() { c.stats.update(func(s *Stats) { s.ResponseBytes += counter.n }) }()
-	if err := json.NewDecoder(counter).Decode(&parsed); err != nil {
-		return fmt.Errorf("decode response: %w", err)
-	}
-	if parsed.Error != nil {
-		return parsed.Error
-	}
-	return json.Unmarshal(parsed.Result, out)
+	return decode(counter)
 }
 
 type countingReader struct {
@@ -374,23 +386,106 @@ func (c *Client) BlockNumber(ctx context.Context) (uint64, error) {
 	return parseQuantity(hex)
 }
 
-func (c *Client) GetBlock(ctx context.Context, number uint64) (*Block, error) {
-	var raw *struct {
-		Hash       string `json:"hash"`
-		ParentHash string `json:"parentHash"`
-		Timestamp  string `json:"timestamp"`
-	}
-	if err := c.call(ctx, "eth_getBlockByNumber", []any{quantity(number), false}, &raw); err != nil {
-		return nil, err
-	}
-	if raw == nil {
+type rawBlock struct {
+	Hash       string `json:"hash"`
+	ParentHash string `json:"parentHash"`
+	Timestamp  string `json:"timestamp"`
+}
+
+func (r *rawBlock) toBlock(number uint64) (*Block, error) {
+	if r == nil {
 		return nil, fmt.Errorf("block %d not found", number)
 	}
-	ts, err := parseQuantity(raw.Timestamp)
+	ts, err := parseQuantity(r.Timestamp)
 	if err != nil {
 		return nil, err
 	}
-	return &Block{Number: number, Hash: strings.ToLower(raw.Hash), ParentHash: strings.ToLower(raw.ParentHash), Timestamp: ts}, nil
+	return &Block{Number: number, Hash: strings.ToLower(r.Hash), ParentHash: strings.ToLower(r.ParentHash), Timestamp: ts}, nil
+}
+
+func (c *Client) GetBlock(ctx context.Context, number uint64) (*Block, error) {
+	var raw *rawBlock
+	if err := c.call(ctx, "eth_getBlockByNumber", []any{quantity(number), false}, &raw); err != nil {
+		return nil, err
+	}
+	return raw.toBlock(number)
+}
+
+// GetBlocks fetches several blocks, BlockBatch per HTTP request (one JSON-RPC batch: an array of requests
+// answered by an array). With BlockBatch <= 1 it is one request per block. Blocks come back in input order.
+func (c *Client) GetBlocks(ctx context.Context, numbers []uint64) ([]*Block, error) {
+	out := make([]*Block, 0, len(numbers))
+	step := max(c.BlockBatch, 1)
+	for start := 0; start < len(numbers); start += step {
+		part := numbers[start:min(start+step, len(numbers))]
+		if step == 1 {
+			b, err := c.GetBlock(ctx, part[0])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, b)
+			continue
+		}
+		blocks, err := c.getBlockBatch(ctx, part)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, blocks...)
+	}
+	return out, nil
+}
+
+func (c *Client) getBlockBatch(ctx context.Context, numbers []uint64) ([]*Block, error) {
+	reqs := make([]map[string]any, len(numbers))
+	for i, n := range numbers {
+		reqs[i] = map[string]any{"jsonrpc": "2.0", "id": i, "method": "eth_getBlockByNumber", "params": []any{quantity(n), false}}
+	}
+	body, err := json.Marshal(reqs)
+	if err != nil {
+		return nil, err
+	}
+	blocks := make([]*Block, len(numbers))
+	err = c.retry(ctx, "eth_getBlockByNumber[batch]", func(ctx context.Context) error {
+		return c.send(ctx, body, func(r io.Reader) error {
+			var items []struct {
+				ID     int       `json:"id"`
+				Result *rawBlock `json:"result"`
+				Error  *rpcError `json:"error"`
+			}
+			if err := json.NewDecoder(r).Decode(&items); err != nil {
+				return fmt.Errorf("decode batch response: %w", err)
+			}
+			if len(items) != len(numbers) {
+				return fmt.Errorf("batch answered %d items for %d requests", len(items), len(numbers))
+			}
+			got := make([]*Block, len(numbers))
+			for _, it := range items { // answers may come in any order: match them by id
+				if it.Error != nil {
+					return it.Error
+				}
+				if it.ID < 0 || it.ID >= len(numbers) {
+					return fmt.Errorf("batch answer with unknown id %d", it.ID)
+				}
+				b, err := it.Result.toBlock(numbers[it.ID])
+				if err != nil {
+					return err
+				}
+				got[it.ID] = b
+			}
+			for i, b := range got {
+				if b == nil {
+					return fmt.Errorf("batch has no answer for block %d", numbers[i])
+				}
+			}
+			copy(blocks, got)
+			c.stats.update(func(s *Stats) { s.BatchedBlocks += int64(len(numbers)) })
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return blocks, nil
 }
 
 func (c *Client) GetLogs(ctx context.Context, token string, from, to uint64) ([]Transfer, error) {
@@ -462,4 +557,30 @@ func (s splitChain) GetLogs(ctx context.Context, token string, from, to uint64) 
 }
 func (s splitChain) GetBlock(ctx context.Context, n uint64) (*Block, error) {
 	return s.blocks.GetBlock(ctx, n)
+}
+
+// GetBlocks lets the fetcher batch block reads when the blocks node supports it.
+func (s splitChain) GetBlocks(ctx context.Context, numbers []uint64) ([]*Block, error) {
+	return getBlocks(ctx, s.blocks, numbers)
+}
+
+// blockBatcher is implemented by chains that can read several blocks per request.
+type blockBatcher interface {
+	GetBlocks(ctx context.Context, numbers []uint64) ([]*Block, error)
+}
+
+// getBlocks reads blocks through the batch API when the chain has one, one by one otherwise.
+func getBlocks(ctx context.Context, chain Chain, numbers []uint64) ([]*Block, error) {
+	if bb, ok := chain.(blockBatcher); ok {
+		return bb.GetBlocks(ctx, numbers)
+	}
+	out := make([]*Block, 0, len(numbers))
+	for _, n := range numbers {
+		b, err := chain.GetBlock(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
 }

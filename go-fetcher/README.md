@@ -52,3 +52,9 @@ Tests: `go -C go-fetcher test -race ./...`
 - Single RPC endpoint; no rate limiting beyond the retry/backoff.
 - Blocks are fetched one by one inside a chunk: only blocks carrying logs, plus the range tip when that tip is within
   `reorgDepth` blocks of the safe head. Older tips are skipped: they would be pruned immediately and never reorged.
+
+## Batching `getBlock`
+`-block-batch N` reads blocks N per HTTP request (one JSON-RPC batch) instead of one request per block, which matters on
+dense tokens where many blocks carry a log. Default 1 (off). The free dRPC plan refuses batches of more than 3 requests
+(measured: HTTP 400), so use `-block-batch 3` there. A refused batch is an error, not retried. The effect on a real scan
+has not been measured yet.
