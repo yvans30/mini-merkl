@@ -63,9 +63,12 @@ func planChunks(from, to, size uint64) []Chunk {
 	return chunks
 }
 
-// fetchChunk gets the logs of a range plus the blocks we need: those carrying logs (timestamps) and, when
-// withTip is set, the range tip (a recent hash for the TS indexer's reorg check). Each block is fetched once.
-// Old ranges skip the tip: it would be pruned right away, and it costs one RPC call per range.
+// fetchChunk gets the logs of a range plus the blocks we need.
+//
+// Near the head (withTip) we read the range tip and every block carrying a log: their hashes feed the TS
+// indexer's reorg check. Far from the head those hashes would be pruned right away, so a block is only read when
+// a log lacks its timestamp (nodes that return `blockTimestamp` inside the log need no getBlock at all). Each
+// block is fetched once.
 func fetchChunk(ctx context.Context, chain Chain, token string, c Chunk, withTip bool) (*Fetched, error) {
 	logs, err := chain.GetLogs(ctx, token, c.From, c.To)
 	if err != nil {
@@ -76,24 +79,28 @@ func fetchChunk(ctx context.Context, chain Chain, token string, c Chunk, withTip
 		needed[c.To] = struct{}{}
 	}
 	for _, l := range logs {
-		needed[l.BlockNumber] = struct{}{}
+		if withTip || l.Timestamp == 0 {
+			needed[l.BlockNumber] = struct{}{}
+		}
 	}
 	numbers := make([]uint64, 0, len(needed))
 	for n := range needed {
 		numbers = append(numbers, n)
 	}
 	slices.Sort(numbers)
-	got, err := getBlocks(ctx, chain, numbers)
-	if err != nil {
-		return nil, fmt.Errorf("getBlock (%d blocks from %d): %w", len(numbers), c.From, err)
-	}
 	blocks := make(map[uint64]*Block, len(numbers))
-	for i, n := range numbers {
-		blocks[n] = got[i]
+	if len(numbers) > 0 {
+		got, err := getBlocks(ctx, chain, numbers)
+		if err != nil {
+			return nil, fmt.Errorf("getBlock (%d blocks from %d): %w", len(numbers), c.From, err)
+		}
+		for i, n := range numbers {
+			blocks[n] = got[i]
+		}
 	}
 	// A reorg between getLogs and getBlock would mix two versions of the chain: refuse the chunk.
 	for _, l := range logs {
-		if !strings.EqualFold(blocks[l.BlockNumber].Hash, l.BlockHash) {
+		if b, ok := blocks[l.BlockNumber]; ok && !strings.EqualFold(b.Hash, l.BlockHash) {
 			return nil, fmt.Errorf("block %d changed while fetching, retry", l.BlockNumber)
 		}
 	}

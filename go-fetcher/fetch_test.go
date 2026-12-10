@@ -404,3 +404,55 @@ func TestFetchChunkReadsBlocksThroughTheBatchAPIWhenAvailable(t *testing.T) {
 		t.Fatalf("batches = %v, want one call covering every block of the chunk", chain.batches)
 	}
 }
+
+// withLogTimestamps gives every transfer the timestamp a node returns in `blockTimestamp`. It is deliberately
+// different from the one the fake getBlock would answer (1000 + 10n), to tell which source was used.
+func withLogTimestamps(f *fakeChain) *fakeChain {
+	for n, logs := range f.logs {
+		for i := range logs {
+			logs[i].Timestamp = 5_000_000 + n
+		}
+	}
+	return f
+}
+
+func TestOldRangesNeedNoGetBlockWhenLogsCarryTheirTimestamp(t *testing.T) {
+	chain := withLogTimestamps(chainWithTransfers(100))
+	store := newStore(t)
+	c := cfg()
+	c.ReorgDepth = 5 // only the last ranges are "near the head"
+	if _, err := Run(context.Background(), chain, store, c); err != nil {
+		t.Fatal(err)
+	}
+	// The 10-block ranges ending before head-5 read no block. Only the ranges close to the head read their tip and
+	// the blocks carrying a log (hashes for the reorg check): blocks 91..100 hold the transfers 91, 98 and the tip.
+	for _, n := range chain.blockCalls {
+		if n < 90 {
+			t.Errorf("getBlock(%d) for an old range whose logs carry their timestamp", n)
+		}
+	}
+	var ts uint64
+	if err := store.db.QueryRow("SELECT timestamp FROM transfers WHERE block_number = 7").Scan(&ts); err != nil {
+		t.Fatal(err)
+	}
+	if ts != 5_000_007 {
+		t.Errorf("timestamp = %d, want the one from the log (5000007)", ts)
+	}
+}
+
+func TestLogsWithoutTimestampStillFallBackToGetBlock(t *testing.T) {
+	chain := chainWithTransfers(100) // no Timestamp in the logs
+	store := newStore(t)
+	c := cfg()
+	c.ReorgDepth = 5
+	if _, err := Run(context.Background(), chain, store, c); err != nil {
+		t.Fatal(err)
+	}
+	var ts uint64
+	if err := store.db.QueryRow("SELECT timestamp FROM transfers WHERE block_number = 7").Scan(&ts); err != nil {
+		t.Fatal(err)
+	}
+	if ts != 1000+7*10 {
+		t.Errorf("timestamp = %d, want the one from getBlock (1070)", ts)
+	}
+}

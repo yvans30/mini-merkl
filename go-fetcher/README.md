@@ -57,7 +57,14 @@ Tests: `go -C go-fetcher test -race ./...`
 `-block-batch N` reads blocks N per HTTP request (one JSON-RPC batch) instead of one request per block, which matters on
 dense tokens where many blocks carry a log. Default 1 (off). The free dRPC plan refuses batches of more than 3 requests
 (measured: HTTP 400), so use `-block-batch 3` there. A refused batch is an error, not retried. The effect on a real scan
-has not been measured yet.
+did not help on the free dRPC plan: it counts each block of a batch against its quota (about 60 blocks per minute
+with or without batching, measured on one dense stretch).
+
+## Timestamps without `getBlock`
+Some nodes return `blockTimestamp` inside every log. The fetcher uses it and then reads no block for old ranges (logs
+without the field fall back to `getBlock`). Ranges close to the head still read their blocks, because their hashes feed
+the TS indexer's reorg check. Measured on Base through one free gateway: the `blockTimestamp` of the logs and the block's
+timestamp and hash were identical on 4 of 4 sampled blocks.
 
 ## Live metrics (Prometheus format)
 `-metrics-addr :9100` serves `http://localhost:9100/metrics` while the fetcher runs (off by default): chunks done and

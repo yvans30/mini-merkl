@@ -35,6 +35,9 @@ type Transfer struct {
 	LogIndex    uint64
 	From, To    string
 	Value       *big.Int
+	// Timestamp is the block timestamp when the node returns it inside the log (`blockTimestamp`, a newer
+	// field not every node has), 0 otherwise. It saves one getBlock per block carrying a log.
+	Timestamp uint64
 }
 
 // Chain is everything the fetcher needs from the outside world (same idea as ChainClient in the TS indexer):
@@ -502,6 +505,8 @@ func (c *Client) GetLogs(ctx context.Context, token string, from, to uint64) ([]
 		LogIndex    string   `json:"logIndex"`
 		Topics      []string `json:"topics"`
 		Data        string   `json:"data"`
+		// Optional: absent on nodes that do not support it.
+		BlockTimestamp string `json:"blockTimestamp"`
 	}
 	if err := c.call(ctx, "eth_getLogs", []any{filter}, &raw); err != nil {
 		return nil, err
@@ -525,6 +530,12 @@ func (c *Client) GetLogs(ctx context.Context, token string, from, to uint64) ([]
 		if !ok {
 			return nil, fmt.Errorf("bad transfer data %q", l.Data)
 		}
+		var ts uint64
+		if l.BlockTimestamp != "" {
+			if ts, err = parseQuantity(l.BlockTimestamp); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, Transfer{
 			BlockNumber: bn,
 			BlockHash:   strings.ToLower(l.BlockHash),
@@ -533,6 +544,7 @@ func (c *Client) GetLogs(ctx context.Context, token string, from, to uint64) ([]
 			From:        topicToAddress(l.Topics[1]),
 			To:          topicToAddress(l.Topics[2]),
 			Value:       value,
+			Timestamp:   ts,
 		})
 	}
 	return out, nil

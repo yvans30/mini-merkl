@@ -87,13 +87,20 @@ func (s *Store) WriteChunk(ctx context.Context, chainID int64, token string, f *
 	defer tx.Rollback() // no-op after a successful Commit
 
 	for _, t := range f.Transfers {
-		b := f.Blocks[t.BlockNumber]
+		ts := t.Timestamp // from the log itself when the node provides it, else from the block we fetched
+		if ts == 0 {
+			b, ok := f.Blocks[t.BlockNumber]
+			if !ok {
+				return fmt.Errorf("no timestamp for block %d", t.BlockNumber)
+			}
+			ts = b.Timestamp
+		}
 		_, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO transfers
 			 (chain_id, block_number, block_hash, tx_hash, log_index, token, from_addr, to_addr, value, timestamp)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			chainID, t.BlockNumber, t.BlockHash, t.TxHash, t.LogIndex, strings.ToLower(token),
-			t.From, t.To, t.Value.String(), b.Timestamp)
+			t.From, t.To, t.Value.String(), ts)
 		if err != nil {
 			return err
 		}

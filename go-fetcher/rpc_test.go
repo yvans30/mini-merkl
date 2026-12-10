@@ -419,3 +419,26 @@ func TestGetBlocksRefusedBatchIsNotRetried(t *testing.T) {
 		t.Errorf("%d requests, want 1: HTTP 400 must not be retried", hits.Load())
 	}
 }
+
+func TestGetLogsReadsTheOptionalBlockTimestamp(t *testing.T) {
+	const from = "0x00000000000000000000000000000000000000000000000000000000000000aa"
+	const to = "0x00000000000000000000000000000000000000000000000000000000000000bb"
+	body := fmt.Sprintf(`{"result":[
+	 {"blockNumber":"0x5","blockHash":"0xab","transactionHash":"0xcd","logIndex":"0x0",
+	  "blockTimestamp":"0x676ac203","topics":["%[1]s","%[2]s","%[3]s"],"data":"0x01"},
+	 {"blockNumber":"0x6","blockHash":"0xac","transactionHash":"0xce","logIndex":"0x0",
+	  "topics":["%[1]s","%[2]s","%[3]s"],"data":"0x01"}]}`, transferTopic, from, to)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+	defer srv.Close()
+
+	got, err := testClient(srv.URL).GetLogs(context.Background(), "0xtoken", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Timestamp != 0x676ac203 {
+		t.Errorf("timestamp = %d, want %d", got[0].Timestamp, 0x676ac203)
+	}
+	if got[1].Timestamp != 0 {
+		t.Errorf("a log without blockTimestamp must give 0, got %d", got[1].Timestamp)
+	}
+}
