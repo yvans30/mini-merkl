@@ -1,0 +1,63 @@
+{
+  "name": "btsla-base-run0",
+  "generatedAt": "2026-12-10T03:12:57.886Z",
+  "symbol": "bTSLA",
+  "decimals": 18,
+  "chainId": 8453,
+  "token": "0x14a5f2872396802c3cc8942a39ab3e4118ee5038",
+  "run": null,
+  "performance": null,
+  "volumetrics": {
+    "transfers": 143,
+    "distinctTransactions": 21,
+    "distinctBlocksWithLogs": 20,
+    "distinctAddresses": 8,
+    "holdersWithBalance": 3,
+    "mints": 1,
+    "burns": 0,
+    "mintedRaw": "3000000000000000000000",
+    "burnedRaw": "0",
+    "reconstructedSupplyRaw": "3000000000000000000000",
+    "negativeBalances": 0,
+    "selfTransfers": 132,
+    "zeroValueTransfers": 133,
+    "dustTransfers": 133,
+    "transferredVolumeRaw": "3454619411713638731046",
+    "firstTransferBlock": 26579856,
+    "firstTransferDate": "2025-02-19",
+    "lastTransferBlock": 39287435,
+    "lastTransferDate": "2025-12-10",
+    "cursor": 67533569,
+    "blocksStoredForReorgCheck": 1,
+    "top1SharePct": 99.99,
+    "top5SharePct": 100,
+    "top10SharePct": 100,
+    "topHolders": [
+      {
+        "address": "0x5f7a4c11bde4f218f0025ef444c369d838ffa2ad",
+        "balanceRaw": "2999999999999999999995"
+      },
+      {
+        "address": "0x44538e4343143a2d322cb34f0fd8e0f74b30acbd",
+        "balanceRaw": "3"
+      },
+      {
+        "address": "0x498581ff718922c3f8e6a244956af099b2652b2b",
+        "balanceRaw": "2"
+      }
+    ],
+    "transfersPerMonth": {
+      "2025-02": 1,
+      "2025-03": 2,
+      "2025-07": 133,
+      "2025-12": 7
+    },
+    "transfersPerBlockBucket": {
+      "25000000": 3,
+      "30000000": 133,
+      "35000000": 7
+    },
+    "dbSizeBytes": 86016
+  },
+  "hints": []
+}

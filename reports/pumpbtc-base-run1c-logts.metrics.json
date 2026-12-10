@@ -1,0 +1,61 @@
+{
+  "startedAt": "2026-12-10T01:06:46Z",
+  "durationSeconds": 5875.357146291,
+  "completed": true,
+  "chainId": 8453,
+  "token": "0xf469fbd2abcd6b9de8e169d128226c0fc90a012e",
+  "startBlock": 19703529,
+  "rangeSize": 10000,
+  "workers": 1,
+  "blockBatch": 1,
+  "retries": 15,
+  "attemptTimeoutSeconds": 20,
+  "logsEndpoint": "base.api.pocket.network",
+  "blocksEndpoint": "base.drpc.org",
+  "chunksPlanned": 4551,
+  "chunks": 4551,
+  "transfers": 92415,
+  "fromBlock": 22863529,
+  "safeHead": 68372145,
+  "lastBlock": 68372145,
+  "tipFetches": 1,
+  "logsRpc": {
+    "calls": {
+      "eth_blockNumber": 1,
+      "eth_getLogs": 4551
+    },
+    "attempts": 4605,
+    "retries": 53,
+    "http429": 3,
+    "http5xx": 9,
+    "rpcRangeErrors": 38,
+    "rpcOtherErrors": 0,
+    "timeouts": 2,
+    "networkErrors": 1,
+    "rateLimitWaitMs": 1730824,
+    "backoffWaitMs": 21854,
+    "latencyTotalMs": 4119291,
+    "latencyMaxMs": 20004,
+    "batchedBlocks": 0,
+    "responseBytes": 58874258
+  },
+  "blocksRpc": {
+    "calls": {
+      "eth_getBlockByNumber": 1
+    },
+    "attempts": 1,
+    "retries": 0,
+    "http429": 0,
+    "http5xx": 0,
+    "rpcRangeErrors": 0,
+    "rpcOtherErrors": 0,
+    "timeouts": 0,
+    "networkErrors": 0,
+    "rateLimitWaitMs": 0,
+    "backoffWaitMs": 0,
+    "latencyTotalMs": 108,
+    "latencyMaxMs": 108,
+    "batchedBlocks": 0,
+    "responseBytes": 2635
+  }
+}
