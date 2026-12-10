@@ -25,8 +25,8 @@ const { positionals, values: opt } = parseArgs({
   },
 });
 const name = positionals[0];
-if (!name || !opt.db) {
-  console.error("usage: node scripts/report.mjs <name> --db <file.db> [--metrics <file.json>] [--decimals 18] [--symbol X]");
+if (!name || (!opt.db && !opt.metrics)) {
+  console.error("usage: node scripts/report.mjs <name> [--db <file.db>] [--metrics <file.json>] [--decimals 18] [--symbol X]");
   process.exit(1);
 }
 mkdirSync(REPORTS, { recursive: true });
@@ -50,9 +50,15 @@ const iso = (ts) => (ts == null ? "n/a" : new Date(ts * 1000).toISOString().slic
 const pct = (a, b) => (b ? `${((100 * a) / b).toFixed(1)}%` : "n/a");
 
 // ---------- volumetrics (from the database) ----------
+// The database is optional: a partial run whose database no longer exists still has its performance numbers.
+const BUCKET = 5_000_000n; // blocks per bucket of the activity histogram
+let volumetrics = null;
+let chainId = opt.chain ? Number(opt.chain) : null;
+let token = opt.token?.toLowerCase() ?? "";
+if (opt.db) {
 const db = new Database(opt.db, { readonly: true });
-const chainId = opt.chain ? Number(opt.chain) : db.prepare("SELECT chain_id FROM cursor LIMIT 1").pluck().get();
-const token = opt.token?.toLowerCase() ?? db.prepare("SELECT token FROM transfers LIMIT 1").pluck().get() ?? "";
+chainId ??= db.prepare("SELECT chain_id FROM cursor LIMIT 1").pluck().get();
+token ||= db.prepare("SELECT token FROM transfers LIMIT 1").pluck().get() ?? "";
 const rows = db
   .prepare(
     `SELECT block_number AS bn, tx_hash, log_index, from_addr AS f, to_addr AS t, value AS v, timestamp AS ts
@@ -67,7 +73,6 @@ const add = (a, d) => balances.set(a, (balances.get(a) ?? 0n) + d);
 let minted = 0n, burned = 0n, mints = 0, burns = 0, selfTransfers = 0, zeroValue = 0, volume = 0n, negative = 0;
 const blocksWithLogs = new Set(), txs = new Set(), addresses = new Set();
 const perMonth = new Map(), perBucket = new Map();
-const BUCKET = 5_000_000n; // blocks
 for (const r of rows) {
   const v = BigInt(r.v);
   blocksWithLogs.add(r.bn);
@@ -92,7 +97,7 @@ const dustTransfers = rows.filter((r) => BigInt(r.v) < dust).length;
 const first = rows[0], last = rows.at(-1);
 const dbBytes = statSync(opt.db).size;
 
-const volumetrics = {
+volumetrics = {
   transfers: rows.length,
   distinctTransactions: txs.size,
   distinctBlocksWithLogs: blocksWithLogs.size,
@@ -112,22 +117,25 @@ const volumetrics = {
   transfersPerBlockBucket: Object.fromEntries([...perBucket.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k.toString(), v])),
   dbSizeBytes: dbBytes,
 };
+}
 
 // ---------- performance (from the fetcher's metrics file) ----------
 let perf = null, run = null;
 if (opt.metrics && existsSync(opt.metrics)) {
   run = JSON.parse(readFileSync(opt.metrics, "utf8"));
+  chainId ??= run.chainId;
+  token ||= run.token;
   const d = run.durationSeconds;
   const rpcs = [run.logsRpc, run.blocksRpc].filter(Boolean);
   const sum = (k) => rpcs.reduce((s, r) => s + (r[k] ?? 0), 0);
   const calls = (m) => rpcs.reduce((s, r) => s + (r.calls?.[m] ?? 0), 0);
-  const blocksScanned = run.safeHead - run.fromBlock + 1;
+  const blocksScanned = run.chunks > 0 ? run.lastBlock - run.fromBlock + 1 : 0; // what was done, not what was planned
   perf = {
     completed: run.completed,
     durationSeconds: d,
     blocksScanned,
     blocksPerSecond: blocksScanned / d,
-    chunks: run.chunks, chunksPlanned: run.chunksPlanned,
+    chunks: run.chunks, chunksPlanned: run.chunksPlanned, transfersInRun: run.transfers,
     chunksPerMinute: (run.chunks / d) * 60,
     transfersPerSecond: run.transfers / d,
     rpcCalls: sum("attempts") - sum("retries"),
@@ -178,6 +186,7 @@ const V = volumetrics, P = perf;
 const md = [];
 md.push(`# Scan report: ${name}`, "");
 md.push(`${opt.symbol} on chain ${chainId}, token \`${token}\`. Generated ${report.generatedAt}.`, "");
+if (V) {
 md.push("## Volumetrics (what was indexed)", "", "| Metric | Value |", "|---|---|");
 const vrows = [
   ["Transfers", fmtInt(V.transfers)],
@@ -199,6 +208,7 @@ for (const [m, n] of Object.entries(V.transfersPerMonth)) md.push(`| ${m} | ${fm
 md.push("", `Transfers per ${fmtInt(BUCKET)}-block bucket:`, "", "| From block | Transfers |", "|---|---|");
 for (const [b, n] of Object.entries(V.transfersPerBlockBucket)) md.push(`| ${fmtInt(b)} | ${fmtInt(n)} |`);
 
+}
 md.push("", "## Performance (how the scan went)", "");
 if (!P) md.push(`${na}: this scan was done before the fetcher recorded metrics.`);
 else {
@@ -206,6 +216,7 @@ else {
   md.push("| Metric | Value |", "|---|---|");
   const prows = [
     ["Completed", P.completed ? "yes" : `NO (${run.error})`],
+    ["Transfers indexed in this run", fmtInt(P.transfersInRun)],
     ["Duration", fmtDuration(P.durationSeconds)],
     ["Blocks scanned", `${fmtInt(P.blocksScanned)} (${fmtInt(run.fromBlock)} to ${fmtInt(run.safeHead)})`],
     ["Throughput", `${fmtInt(Math.round(P.blocksPerSecond))} blocks/s, ${P.chunksPerMinute.toFixed(1)} chunks/min`],
@@ -232,12 +243,15 @@ const cols = all.map((r) => r.name);
 const cell = (r, f) => { try { const x = f(r); return x == null ? "n/a" : x; } catch { return "n/a"; } };
 const line = (label, f) => `| ${label} | ${all.map((r) => cell(r, f)).join(" | ")} |`;
 const cmp = [
-  "# Scan comparison", "", `Rebuilt from ${all.length} report(s) by \`scripts/report.mjs\`. "n/a" = not measured for that scan.`, "",
+  "# Scan comparison", "", `Rebuilt from ${all.length} report(s) by \`scripts/report.mjs\`. "n/a" = not measured for that scan. Runs that cover different block ranges are NOT like for like: dense stretches cost more than empty ones. Durations are active time (the fetcher's clock does not count the time the machine slept).`, "",
   `| Metric | ${cols.join(" | ")} |`, `|---|${cols.map(() => "---").join("|")}|`,
   line("Token", (r) => r.symbol),
   line("Blocks scanned", (r) => fmtInt(r.performance.blocksScanned)),
-  line("Duration", (r) => fmtDuration(r.performance.durationSeconds)),
+  line("Completed", (r) => (r.performance.completed ? "yes" : "no (interrupted)")),
+  line("Active duration", (r) => fmtDuration(r.performance.durationSeconds)),
+  line("Chunks per minute", (r) => r.performance.chunksPerMinute.toFixed(1)),
   line("Blocks/s", (r) => fmtInt(Math.round(r.performance.blocksPerSecond))),
+  line("Block range of the run", (r) => `${fmtInt(r.run.fromBlock)} to ${fmtInt(r.run.fromBlock + r.performance.blocksScanned - 1)}`),
   line("Workers / range / block batch", (r) => `${r.run.workers} / ${fmtInt(r.run.rangeSize)} / ${r.run.blockBatch ?? 1}`),
   line("Logs endpoint", (r) => r.run.logsEndpoint),
   line("Blocks endpoint", (r) => r.run.blocksEndpoint ?? "same"),
@@ -248,7 +262,8 @@ const cmp = [
   line("Waiting share of run", (r) => `${r.performance.waitSharePct.toFixed(1)}%`),
   line("Avg latency", (r) => `${Math.round(r.performance.avgLatencyMs)} ms`),
   line("Downloaded", (r) => `${r.performance.downloadedMB.toFixed(1)} MB`),
-  line("Transfers", (r) => fmtInt(r.volumetrics.transfers)),
+  line("Transfers indexed in this run", (r) => fmtInt(r.performance.transfersInRun)),
+  line("Transfers in the whole database", (r) => fmtInt(r.volumetrics.transfers)),
   line("Addresses / holders at end", (r) => `${fmtInt(r.volumetrics.distinctAddresses)} / ${fmtInt(r.volumetrics.holdersWithBalance)}`),
   line("Mints / burns", (r) => `${r.volumetrics.mints} / ${r.volumetrics.burns}`),
   line("Top 1 holder share", (r) => `${r.volumetrics.top1SharePct}%`),
