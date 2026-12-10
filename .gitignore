@@ -6,3 +6,6 @@ out/
 .env
 .local/
 bin/
+*.db-shm
+*.db-wal
+reports/*.log
