@@ -1,0 +1,324 @@
+{
+  "uid": "minimerkl-data",
+  "title": "mini-merkl indexed data (SQLite)",
+  "tags": [
+    "mini-merkl"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "",
+  "time": {
+    "from": "2024-09-01T00:00:00.000Z",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Transfers indexed",
+      "type": "stat",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "indexdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "indexdb"
+          },
+          "queryText": "SELECT COUNT(*) AS transfers FROM transfers",
+          "rawQueryText": "SELECT COUNT(*) AS transfers FROM transfers",
+          "queryType": "table",
+          "timeColumns": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Addresses seen",
+      "type": "stat",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "indexdb"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "indexdb"
+          },
+          "queryText": "SELECT COUNT(*) AS addresses FROM (SELECT from_addr AS a FROM transfers UNION SELECT to_addr FROM transfers) WHERE a != '0x0000000000000000000000000000000000000000'",
+          "rawQueryText": "SELECT COUNT(*) AS addresses FROM (SELECT from_addr AS a FROM transfers UNION SELECT to_addr FROM transfers) WHERE a != '0x0000000000000000000000000000000000000000'",
+          "queryType": "table",
+          "timeColumns": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Distinct senders and receivers, the zero address (mint/burn) excluded.",
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Blocks with a transfer",
+      "type": "stat",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "indexdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "indexdb"
+          },
+          "queryText": "SELECT COUNT(DISTINCT block_number) AS blocks FROM transfers",
+          "rawQueryText": "SELECT COUNT(DISTINCT block_number) AS blocks FROM transfers",
+          "queryType": "table",
+          "timeColumns": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Before blockTimestamp was read from the logs, each of these cost one getBlock request.",
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Mints / burns",
+      "type": "stat",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "indexdb"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "indexdb"
+          },
+          "queryText": "SELECT SUM(from_addr = '0x0000000000000000000000000000000000000000') AS mints, SUM(to_addr = '0x0000000000000000000000000000000000000000') AS burns FROM transfers",
+          "rawQueryText": "SELECT SUM(from_addr = '0x0000000000000000000000000000000000000000') AS mints, SUM(to_addr = '0x0000000000000000000000000000000000000000') AS burns FROM transfers",
+          "queryType": "table",
+          "timeColumns": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Transfers per month",
+      "type": "timeseries",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "indexdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "indexdb"
+          },
+          "queryText": "SELECT CAST(strftime('%s', strftime('%Y-%m-01', timestamp, 'unixepoch')) AS INTEGER) AS time, COUNT(*) AS transfers FROM transfers GROUP BY 1 ORDER BY 1",
+          "rawQueryText": "SELECT CAST(strftime('%s', strftime('%Y-%m-01', timestamp, 'unixepoch')) AS INTEGER) AS time, COUNT(*) AS transfers FROM transfers GROUP BY 1 ORDER BY 1",
+          "queryType": "table",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "description": "Block timestamps, grouped by calendar month."
+    },
+    {
+      "id": 6,
+      "title": "Transfers per million blocks",
+      "type": "barchart",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "indexdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "indexdb"
+          },
+          "queryText": "SELECT printf('%d M', block_number / 1000000) AS block_range, COUNT(*) AS transfers FROM transfers GROUP BY block_number / 1000000 ORDER BY block_number / 1000000",
+          "rawQueryText": "SELECT printf('%d M', block_number / 1000000) AS block_range, COUNT(*) AS transfers FROM transfers GROUP BY block_number / 1000000 ORDER BY block_number / 1000000",
+          "queryType": "table",
+          "timeColumns": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "Where on the chain the token was active.",
+      "options": {
+        "xField": "block_range",
+        "legend": {
+          "showLegend": false
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Most active senders (by number of transfers)",
+      "type": "table",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "indexdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "indexdb"
+          },
+          "queryText": "SELECT from_addr AS sender, COUNT(*) AS transfers FROM transfers WHERE from_addr != '0x0000000000000000000000000000000000000000' GROUP BY from_addr ORDER BY transfers DESC LIMIT 10",
+          "rawQueryText": "SELECT from_addr AS sender, COUNT(*) AS transfers FROM transfers WHERE from_addr != '0x0000000000000000000000000000000000000000' GROUP BY from_addr ORDER BY transfers DESC LIMIT 10",
+          "queryType": "table",
+          "timeColumns": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "Counts only: balances need 256-bit arithmetic, which SQLite cannot do, so they stay in the TypeScript engine."
+    }
+  ]
+}

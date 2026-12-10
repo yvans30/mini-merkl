@@ -110,6 +110,17 @@ docker compose -f deploy/docker-compose.yml up -d      # then open http://localh
 Run it from a directory without a `.env`, or unset `BLOCK_RPC_URL`, so the fetcher does not read blocks from a real node.
 Stop with `docker compose -f deploy/docker-compose.yml down`.
 
+### Indexed data in Grafana (SQLite plugin)
+A second dashboard, "mini-merkl indexed data (SQLite)", reads the index database through the community plugin
+`frser-sqlite-datasource` (installed by Grafana at start, needs internet once): transfers per month and per million
+blocks, addresses seen, mints and burns, most active senders. It reads a **read-only copy** of the database, not the live
+file, because a database in WAL mode cannot be read safely from a read-only mount. Refresh the copy whenever you want
+new numbers:
+```bash
+sqlite3 pumpbtc.db ".backup deploy/data/index.db"
+```
+Only counts are shown: balances need 256-bit arithmetic, which SQLite cannot do, so they stay in the TypeScript engine.
+
 ## Pitch (3 minutes)
 Protocols pay incentives to people who hold or provide something onchain, and a payout is only credible if anyone can
 check it. This project is a small version of that pipeline.

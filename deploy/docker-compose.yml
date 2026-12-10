@@ -18,8 +18,13 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/mini-merkl.json
+      # Community plugin that reads a SQLite file (downloaded from grafana.com at start, needs internet once).
+      GF_PLUGINS_PREINSTALL_SYNC: frser-sqlite-datasource
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      # A read-only COPY of the index database (see the README: sqlite3 <db> ".backup deploy/data/index.db").
+      # Not the live file: a database in WAL mode cannot be read safely from a read-only mount.
+      - ./data:/data:ro
     ports:
       - "127.0.0.1:3000:3000"
