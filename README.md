@@ -1,7 +1,23 @@
 # mini-merkl
 
+[![CI](https://github.com/yvans30/mini-merkl/actions/workflows/ci.yml/badge.svg)](https://github.com/yvans30/mini-merkl/actions/workflows/ci.yml)
+
 Small, educational onchain rewards engine inspired by Merkl's incentive distribution:
 index onchain activity, compute what every holder is owed, and prepare a verifiable payout.
+
+## At a glance
+- **What**: ERC-20 `Transfer` logs in, a Merkle root and one proof per user out. TypeScript for the pipeline, Go for a parallel backfill tool, one shared SQLite schema.
+- **Try it, no RPC key needed**: `npm install && npm run demo` indexes a stub node, computes rewards and verifies a proof.
+- **Real data**: run on Base for a real token, with the supply rebuilt from the logs checked against `totalSupply()` (see [Example output](#example-output)).
+- **Honest scope**: no claim contract, one trusted RPC provider, only `Transfer` events. See [Known limitations](./docs/decisions.md).
+
+## Engineering highlights
+- **Money-safe maths**: every amount is `bigint`, rewards round down so `sum <= budget`, and a negative balance throws instead of being clamped. Property tests (fast-check) check the invariants: [`src/engine/rewards.ts`](./src/engine/rewards.ts), [`test/rewards.test.ts`](./test/rewards.test.ts).
+- **Idempotent indexer**: logs are keyed by `(chain_id, tx_hash, log_index)`, the cursor moves in the same transaction as its rows, and reorgs roll back to the fork point: [`src/indexer/indexer.ts`](./src/indexer/indexer.ts), [ADR-004](./docs/decisions.md).
+- **Pluggable campaigns**: the engine only sees `PositionDelta`; a new campaign type is one file and one registry line: [`src/campaigns/`](./src/campaigns), [ADR-002](./docs/decisions.md).
+- **Verifiable payout**: sorted-pair Merkle tree, odd node promoted, proofs checked from the CLI: [`src/merkle/tree.ts`](./src/merkle/tree.ts), [ADR-003](./docs/decisions.md).
+- **Go fetcher**: worker pool with an ordered committer, per-attempt timeouts, exponential backoff with jitter, server-announced rate limits, optional JSON-RPC batching: [`go-fetcher/fetch.go`](./go-fetcher/fetch.go), [`go-fetcher/rpc.go`](./go-fetcher/rpc.go).
+- **Measured, not guessed**: the fetcher records calls, retries, errors and waiting time per run, and a script turns them into a report and a comparison table: [`scripts/report.mjs`](./scripts/report.mjs).
 
 ## What it does
 Given an ERC-20 token and a campaign (`budget` tokens spread over `[start, end]`):
