@@ -91,6 +91,35 @@ block, demo budget of 1000 tokens (not a real payout). 143 transfers indexed, 5 
 `node scripts/report.mjs <name> --db <file.db> --decimals 18 --symbol X --metrics reports/<name>.metrics.json` writes
 `reports/<name>.md` (volumetrics and performance) and rebuilds `reports/comparison.md`, one column per scan.
 
+## Example output, richer data: pumpBTC on Base
+Token pumpBTC `0xf469fbd2abcd6b9de8e169d128226c0fc90a012e` (8 decimals), whole history from its creation: 96,338 transfers,
+4,966 addresses, 1,208 holders at the end, 3937 mints and 1136 burns, first transfer 2024-09-21,
+last 2026-12-05. Campaign: demo budget of 1000 tokens over that whole period (not a real payout).
+
+- 4,148 rewards, Merkle root `0x6d9a58b3febe30df60ea0a322a2f544de38f5812353530393cd6453e00008c43`, deepest proof 13 hashes.
+- Sum of rewards = budget - 2,190 raw units, so `sum <= budget` holds. Verified with the CLI for the largest reward.
+- Concentration of what is paid out: top 1 holder 70.2%, top 10 99.5%, top 100 99.8%.
+- Sanity check, done by hand once: the supply rebuilt from the logs (1,986,279,080 raw units) is exactly the onchain
+  `totalSupply()` read at the indexed block 68,372,145, with no negative balance.
+
+## Scan results (pumpBTC, 48,668,617 blocks)
+The scan went through three versions of the fetcher, each one fixing what the previous run measured. The three runs cover
+**different block ranges** (runs 1 and 2 are early in the history, run 3 is the rest), so they are not like for like.
+Durations are active time (the fetcher's clock does not count the time the machine slept). Source: [`reports/comparison.md`](./reports/comparison.md).
+
+| Run | Blocks | Completed | Active time | Chunks/min | getLogs / getBlock calls | Retry rate | Time waiting |
+|---|---|---|---|---|---|---|---|
+| 1. one `getBlock` per block carrying a log | 19,703,529 to 22,593,528 | no, interrupted | 36m39s | 7.9 | 290 / 2,296 | 16.0% | 87% |
+| 2. same, `getBlock` in batches of 3 | 22,593,529 to 22,703,528 | no, interrupted | 5m58s | 1.8 | 12 / 127 | 36.8% | 95% |
+| 3. timestamps read from the logs | 22,863,529 to 68,372,145 | yes | 1h37m | 46.5 | 4,551 / 1 | 1.2% | 30% |
+
+- Run 1 spent most of its time waiting on the free dRPC plan, which appears to count every block read against a quota of about 60 per minute (measured, not documented by the provider).
+- Run 2 did not help: dRPC counts each block of a batch (about 62 blocks per minute with batching, 63 without, on a short sample).
+- Run 3: the node returns `blockTimestamp` inside each log, so no block needs to be read (one `getBlock` for the range tip near the head).
+  The timestamp matched the block's on the 4 blocks checked. What limits the run now is the logs endpoint: 894 ms per request on average and a quota of about 60 requests per minute.
+
+![Grafana dashboard of the indexed data](./docs/img/grafana-data-dashboard.png)
+
 ## Live monitoring (Prometheus + Grafana)
 The Go fetcher can expose its counters while it runs (`-metrics-addr :9100`), and [`deploy/`](./deploy) holds a local
 Prometheus + Grafana stack with a provisioned dashboard.

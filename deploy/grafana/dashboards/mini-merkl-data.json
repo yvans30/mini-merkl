@@ -250,7 +250,7 @@
     },
     {
       "id": 6,
-      "title": "Transfers per million blocks",
+      "title": "Transfers per 5 million blocks",
       "type": "barchart",
       "datasource": {
         "type": "frser-sqlite-datasource",
@@ -269,8 +269,8 @@
             "type": "frser-sqlite-datasource",
             "uid": "indexdb"
           },
-          "queryText": "SELECT printf('%d M', block_number / 1000000) AS block_range, COUNT(*) AS transfers FROM transfers GROUP BY block_number / 1000000 ORDER BY block_number / 1000000",
-          "rawQueryText": "SELECT printf('%d M', block_number / 1000000) AS block_range, COUNT(*) AS transfers FROM transfers GROUP BY block_number / 1000000 ORDER BY block_number / 1000000",
+          "queryText": "SELECT printf('%d M', (block_number / 5000000) * 5) AS block_range, COUNT(*) AS transfers FROM transfers GROUP BY block_number / 5000000 ORDER BY block_number / 5000000",
+          "rawQueryText": "SELECT printf('%d M', (block_number / 5000000) * 5) AS block_range, COUNT(*) AS transfers FROM transfers GROUP BY block_number / 5000000 ORDER BY block_number / 5000000",
           "queryType": "table",
           "timeColumns": []
         }
