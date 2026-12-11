@@ -150,6 +150,18 @@ sqlite3 pumpbtc.db ".backup deploy/data/index.db"
 ```
 Only counts are shown: balances need 256-bit arithmetic, which SQLite cannot do, so they stay in the TypeScript engine.
 
+## Benchmark
+
+`npm run bench` (add `-- --db pumpbtc.db --campaign out/pumpbtc-campaign.json` to time a real database). Median of 5 runs, Node 25.6.1 on an Apple Silicon Mac:
+
+| What | Input | Result |
+|---|---|---|
+| Indexer write path (fake node, in-memory DB) | 20,000 logs | 55 ms, about 366,000 logs/s |
+| Reward pipeline (decode, rewards, Merkle tree), synthetic | 50,000 transfers, 5,000 users | 109 ms, about 457,000 transfers/s |
+| Reward pipeline, real pumpBTC data | 96,338 transfers, 4,148 rewards | 120 ms, about 801,000 transfers/s |
+
+What these numbers say: the computation is not the bottleneck. The fake node answers instantly, so the first row ignores the network, which is what limits a real scan (46.5 chunks/min on a free endpoint, see the scan results above). One machine, one run of the script: use them as an order of magnitude, not as a guarantee.
+
 ## Risk monitor
 
 `npm run monitor -- --campaign campaign.json [--max-lag 100]` runs three checks and exits with code 1 if one fails (usable in cron or CI):
