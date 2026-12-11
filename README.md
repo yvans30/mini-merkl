@@ -150,6 +150,16 @@ sqlite3 pumpbtc.db ".backup deploy/data/index.db"
 ```
 Only counts are shown: balances need 256-bit arithmetic, which SQLite cannot do, so they stay in the TypeScript engine.
 
+## Risk monitor
+
+`npm run monitor -- --campaign campaign.json [--max-lag 100]` runs three checks and exits with code 1 if one fails (usable in cron or CI):
+
+- **budget**: `sum(rewards)` recomputed from the indexed transfers must not exceed the budget.
+- **lag**: `head - cursor` must stay under `--max-lag` blocks.
+- **supply**: supply rebuilt from the history (mints minus burns) must equal the token's `totalSupply()` at the cursor block. `totalSupply` at an old block needs a node that keeps history (`BLOCK_RPC_URL` if set).
+
+Run on the pumpBTC database it printed `ok` with `--max-lag 10000000`, and with `--max-lag 100000` it raised `indexer is 421035 blocks behind`, which was true (the scan had been finished for days).
+
 ## Pitch (3 minutes)
 Protocols pay incentives to people who hold or provide something onchain, and a payout is only credible if anyone can
 check it. This project is a small version of that pipeline.
