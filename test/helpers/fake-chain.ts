@@ -17,6 +17,8 @@ export class FakeChain implements ChainClient {
   getLogsCalls: { fromBlock: bigint; toBlock: bigint }[] = [];
   getBlockCalls: bigint[] = [];
   failGetLogsOnCall: number | null = null;
+  /** Simulates a node that returns `blockTimestamp` inside each log. */
+  logTimestamps = false;
   private branch = 1;
   private txCounter = 0;
 
@@ -77,6 +79,8 @@ export class FakeChain implements ChainClient {
     if (this.failGetLogsOnCall === this.getLogsCalls.length) throw new Error("rpc down");
     return this.blocks
       .slice(Number(args.fromBlock), Number(args.toBlock) + 1)
-      .flatMap((b) => b.logs.map((l) => ({ ...l, blockHash: b.hash })));
+      .flatMap((b) =>
+        b.logs.map((l) => ({ ...l, blockHash: b.hash, ...(this.logTimestamps && { timestamp: b.timestamp }) })),
+      );
   }
 }

@@ -20,6 +20,8 @@ export interface RawTransfer {
   from: Hex;
   to: Hex;
   value: bigint;
+  /** Block timestamp when the node puts `blockTimestamp` inside the log; absent on nodes that do not. */
+  timestamp?: number;
 }
 
 /**
@@ -115,11 +117,13 @@ export async function runIndexer(
     const toBlock = fromBlock + maxRange - 1n < safeHead ? fromBlock + maxRange - 1n : safeHead;
     const logs = await client.getLogs({ token, fromBlock, toBlock });
 
-    // Fetch each needed block once: those carrying logs (for the timestamp) and, near the head, the range
-    // tip (so the next run has a recent hash to compare against). The tip of an old range would be pruned
-    // right away and can never be reorged, so reading it would only cost one RPC call per range.
-    const needed = new Set<bigint>(logs.map((l) => l.blockNumber));
-    if (toBlock + reorgDepth >= safeHead) needed.add(toBlock);
+    // Fetch each needed block once. Near the head we read every block carrying a log and the range tip: their
+    // hashes feed the reorg check. Far from the head those hashes would be pruned right away, so a block is
+    // only read when a log lacks its timestamp (nodes returning `blockTimestamp` in the log need no getBlock).
+    const nearHead = toBlock + reorgDepth >= safeHead;
+    const needed = new Set<bigint>();
+    if (nearHead) needed.add(toBlock);
+    for (const l of logs) if (nearHead || l.timestamp === undefined) needed.add(l.blockNumber);
     const blocks = new Map<bigint, ChainBlock>();
     for (const n of needed) {
       const block = await client.getBlock(n);
@@ -129,7 +133,8 @@ export async function runIndexer(
 
     // A reorg between getLogs and getBlock would mix two versions of the chain: refuse, retry next run.
     for (const log of logs) {
-      if (blocks.get(log.blockNumber)!.hash !== log.blockHash) {
+      const block = blocks.get(log.blockNumber);
+      if (block && block.hash !== log.blockHash) {
         throw new Error(`block ${log.blockNumber} changed while indexing, retry`);
       }
     }
@@ -182,7 +187,7 @@ function writeRange(
         log.from.toLowerCase(),
         log.to.toLowerCase(),
         log.value.toString(),
-        blocks.get(log.blockNumber)!.timestamp,
+        log.timestamp ?? blocks.get(log.blockNumber)!.timestamp,
       );
     }
     for (const b of blocks.values()) upsertBlock.run(chainId, Number(b.number), b.hash, b.parentHash);

@@ -34,6 +34,8 @@ export function viemChainClient(rpcUrl: string, blockRpcUrl: string = rpcUrl): C
           from,
           to,
           value,
+          // Optional field (viem >= 2.3x): only some nodes return it. Absent -> the indexer calls getBlock.
+          ...(l.blockTimestamp != null && { timestamp: Number(l.blockTimestamp) }),
         };
       });
     },

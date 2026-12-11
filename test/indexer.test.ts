@@ -163,4 +163,25 @@ describe("indexer", () => {
     expect(dump(db).transfers).toEqual([]);
     expect(dump(db).cursor).toEqual([]);
   });
+
+  it("takes timestamps from the logs and skips getBlock on old ranges", async () => {
+    const chain = new FakeChain(1000);
+    chain.logTimestamps = true;
+    chain.addTransfer(5, A, B, 1n);
+    const db = openDb(":memory:");
+    await runIndexer(chain, db, { ...opts, maxRange: 100n, reorgDepth: 20n });
+    // Block 5 is far from the head and its log has a timestamp: only the two range tips near the head are read.
+    expect(chain.getBlockCalls).toEqual([999n, 1000n]);
+    expect(loadTransfers(db, 1, TOKEN)[0]).toMatchObject({ blockNumber: 5n, timestamp: 1050 });
+  });
+
+  it("still reads blocks near the head even when logs carry timestamps (reorg hashes)", async () => {
+    const chain = new FakeChain(50);
+    chain.logTimestamps = true;
+    chain.addTransfer(45, A, B, 1n);
+    const db = openDb(":memory:");
+    await runIndexer(chain, db, { ...opts, reorgDepth: 20n });
+    expect(chain.getBlockCalls).toContain(45n);
+    expect(dump(db).blocks.map((b) => (b as { block_number: number }).block_number)).toContain(45);
+  });
 });
