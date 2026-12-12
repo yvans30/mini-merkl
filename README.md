@@ -137,7 +137,7 @@ RPC_URL=http://127.0.0.1:8599 CHAIN_ID=1 START_BLOCK=0 CONFIRMATIONS=0 \
 docker compose -f deploy/docker-compose.yml up -d      # then open http://localhost:3000
 ```
 Run it from a directory without a `.env`, or unset `BLOCK_RPC_URL`, so the fetcher does not read blocks from a real node.
-Stop with `docker compose -f deploy/docker-compose.yml down`.
+Stop with `docker compose -f deploy/docker-compose.yml down`. The Prometheus history lives in the named volume `prometheus-data`, so it survives `down`; only `down -v` erases it.
 
 ### Indexed data in Grafana (SQLite plugin)
 A second dashboard, "mini-merkl indexed data (SQLite)", reads the index database through the community plugin

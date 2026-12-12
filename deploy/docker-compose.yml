@@ -6,6 +6,7 @@ services:
     image: prom/prometheus:latest
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus # keeps the metrics history across `down` (not `down -v`)
     ports:
       - "127.0.0.1:9090:9090"
     extra_hosts:
@@ -28,3 +29,6 @@ services:
       - ./data:/data:ro
     ports:
       - "127.0.0.1:3000:3000"
+
+volumes:
+  prometheus-data:
