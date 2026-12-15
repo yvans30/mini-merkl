@@ -51,10 +51,12 @@ flowchart LR
 - `npm run index`: index the token's transfers up to `head - confirmations` (config in env vars, see `.env.example`)
 - `npm run distribute -- --campaign campaign.json`: write `out/rewards.json` (see `campaign.example.json`)
 - `npm run verify -- --user 0x.. [--file out/rewards.json]`: check a user's proof against the root (exit code 1 if not valid)
+- `npm run monitor -- --campaign campaign.json`: budget, indexer lag and supply checks (see [Risk monitor](#risk-monitor))
+- `npm run bench`: time the indexer write path and the reward pipeline (see [Benchmark](#benchmark))
 
 ## Status
 Done: 1 decode, 2 rewards, 3 merkle, 4 indexer, CLIs, 5 second campaign type (`erc20-min-balance`), Go fetcher bonus,
-6 docs, real-chain demo on Base. Not done: onchain claim contract, risk monitor, benchmark (see
+6 docs, real-chain demo on Base, risk monitor, benchmark, live monitoring. Not done: onchain claim contract (see
 [Known limitations](./docs/decisions.md)).
 
 ## Run it end to end
@@ -126,8 +128,13 @@ Prometheus + Grafana stack with a provisioned dashboard.
 
 ![Grafana dashboard of the Go fetcher](./docs/img/grafana-dashboard.png)
 
-*The screenshot is a scan of the **stub node** (simulated 100 ms latency and 5% of requests answered HTTP 429), not of a
-real chain: it shows the dashboard, not the performance of a real provider.* To reproduce it without any RPC quota:
+*Real pumpBTC scan on Base, 10 December 2026. The first five minutes are the end of run 2 (`getBlock` in batches,
+rate-limited), the rest is run 3 (timestamps from logs, see the scan results above). The gaps between about 02:57 and
+03:22 are the laptop sleeping. The top panels show the last scrape before the process exited (4,498 of 4,551 chunks): the
+run itself completed.*
+
+To try the dashboard without any RPC quota, scan the stub node:
+
 ```bash
 HEAD=30000 DELAY_MS=100 RATE_LIMIT=0.05 node scripts/fake-node.mjs &
 (cd go-fetcher && go build -o ../bin/go-fetcher .)

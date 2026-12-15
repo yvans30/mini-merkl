@@ -53,7 +53,7 @@ What this prototype does not cover, so nobody mistakes it for production softwar
 
 **Operations**
 - **One writer per database.** The TypeScript indexer and the Go fetcher share a schema and were checked to interoperate one after the other, not at the same time.
-- **No metrics service.** The Go fetcher can write a JSON report of one run (`-metrics`) and `scripts/report.mjs` turns it into a readable report and a comparison table, but nothing is exposed while the scan runs beyond a progress line.
+- **Monitoring is local and partial.** The Go fetcher exposes Prometheus metrics while it runs (`-metrics-addr`), with a Grafana stack in `deploy/`; the TypeScript indexer exposes none. There is no alerting: `npm run monitor` has to be run by hand or from cron. A run that ends between two scrapes loses its last values (the JSON report of `-metrics` has them).
 
 ## ADR-005 Reward engine: negative balances and window edges
 - A negative balance means the delta history is incomplete (e.g. indexer started after the user received tokens). `computeRewards` throws instead of clamping: clamping would silently distribute money on a wrong base.
