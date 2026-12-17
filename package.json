@@ -12,6 +12,7 @@
     "verify": "tsx src/cli/verify.ts",
     "monitor": "tsx src/cli/monitor.ts",
     "bench": "tsx scripts/bench.ts",
+    "loadtest": "node scripts/loadtest.mjs",
     "fake-node": "node scripts/fake-node.mjs",
     "demo": "bash scripts/demo.sh"
   },

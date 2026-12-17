@@ -169,6 +169,41 @@ Only counts are shown: balances need 256-bit arithmetic, which SQLite cannot do,
 
 What these numbers say: the computation is not the bottleneck. The fake node answers instantly, so the first row ignores the network, which is what limits a real scan (46.5 chunks/min on a free endpoint, see the scan results above). One machine, one run of the script: use them as an order of magnitude, not as a guarantee.
 
+## Load test (dense fake node)
+
+A free RPC endpoint allows about 60 requests per minute, so it cannot show how the fetcher behaves under load. `scripts/fake-node.mjs`
+has a dense mode (`LOGS_PER_BLOCK`, `USERS`, `LOG_TIMESTAMPS`, see the header of the file) and `npm run loadtest` runs the Go fetcher
+against it with several worker counts, each on an empty database:
+
+```bash
+npm run loadtest                                  # 20,000 blocks x 5 logs, 50 ms latency, workers 1,4,16
+npm run loadtest -- --workers 1,2,4,8,16 --blocks 100000 --delay 300
+npm run loadtest -- --rate-limit 0.05             # 5% of answers refused with HTTP 429
+npm run loadtest -- --no-log-timestamps           # the node does not give blockTimestamp: one getBlock per log block
+```
+
+For each run it prints the speed, how many requests the node saw **at the same time** (`node max in flight`, proof that the
+workers really run in parallel), the number of `getBlock` calls, retries, and a `check` column: the database must hold exactly
+the expected number of rows, with no duplicate.
+
+Measured on one MacBook (Apple Silicon), one run per line, so an order of magnitude and not a benchmark:
+
+| Fake chain | Workers | Time | Logs/s |
+|---|---|---|---|
+| 20,000 blocks x 5 logs, 50 ms, **before** the reorg-window fix | 1 / 4 / 16 | 54.1 / 53.4 / 52.6 s | about 1,900 |
+| same, after the fix | 1 / 4 / 16 | 5.5 / 4.6 / 3.8 s | 18,300 / 21,800 / 26,300 |
+| 100,000 blocks x 5 logs, 300 ms | 1 / 4 / 16 | 56.3 / 28.3 / 25.9 s | 8,900 / 17,700 / 19,400 |
+| same chain, no latency | 16 | 6.2 s | about 81,000 |
+
+What it found:
+- **A real bug**: near the head the fetcher read every block carrying a log of the last range, one `getBlock` at a time, for hashes the
+  reorg window deletes right away. It took the whole run and ignored the number of workers. Fixed in the Go fetcher and in the TS indexer (ADR-004).
+- **A floor that workers cannot lower**: about 65 sequential `getBlock` calls remain near the head (the 64 blocks of the window plus the
+  tip). With 300 ms of latency that is about 19.5 s of the 26 s of the last row. Reading them in parallel would remove it: not done yet.
+- Without latency the fake node uses 1.4 s of CPU against 11 s for the fetcher, so the fetcher and the database are the limit, not the node.
+
+To watch a run live in Grafana, start the node and the fetcher yourself with `-metrics-addr :9100` (see Live monitoring).
+
 ## Risk monitor
 
 `npm run monitor -- --campaign campaign.json [--max-lag 100]` runs three checks and exits with code 1 if one fails (usable in cron or CI):
