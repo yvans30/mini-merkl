@@ -196,7 +196,7 @@ Measured on one MacBook (Apple Silicon), one run per line, so an order of magnit
 | same chain, no latency | 16 | 6.2 s | about 81,000 |
 
 What it found:
-- **A real bug**: near the head the fetcher read every block carrying a log of the last range, one `getBlock` at a time, for hashes the
+- **A real inefficiency (data was correct, only slow)**: near the head the fetcher read every block carrying a log of the last range, one `getBlock` at a time, for hashes the
   reorg window deletes right away. It took the whole run and ignored the number of workers. Fixed in the Go fetcher and in the TS indexer (ADR-004).
 - **A floor that workers cannot lower**: about 65 sequential `getBlock` calls remain near the head (the 64 blocks of the window plus the
   tip). With 300 ms of latency that is about 19.5 s of the 26 s of the last row. Reading them in parallel would remove it: not done yet.
