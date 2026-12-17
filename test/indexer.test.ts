@@ -184,4 +184,15 @@ describe("indexer", () => {
     expect(chain.getBlockCalls).toContain(45n);
     expect(dump(db).blocks.map((b) => (b as { block_number: number }).block_number)).toContain(45);
   });
+
+  it("near the head, reads only the blocks inside the reorg window", async () => {
+    const chain = new FakeChain(1000);
+    chain.logTimestamps = true;
+    chain.addTransfer(5, A, B, 1n); // in the range that ends at the head, but far older than the window
+    chain.addTransfer(995, A, B, 1n);
+    const db = openDb(":memory:");
+    await runIndexer(chain, db, { ...opts, maxRange: 2000n, reorgDepth: 20n });
+    expect(new Set(chain.getBlockCalls)).toEqual(new Set([995n, 1000n])); // the tip, and the log inside the window
+    expect(loadTransfers(db, 1, TOKEN)).toHaveLength(2);
+  });
 });

@@ -397,7 +397,7 @@ func (b *batchChain) GetBlocks(ctx context.Context, numbers []uint64) ([]*Block,
 
 func TestFetchChunkReadsBlocksThroughTheBatchAPIWhenAvailable(t *testing.T) {
 	chain := &batchChain{fakeChain: chainWithTransfers(100)}
-	if _, err := fetchChunk(context.Background(), chain, "0xtoken", Chunk{From: 0, To: 99}, true); err != nil {
+	if _, err := fetchChunk(context.Background(), chain, "0xtoken", Chunk{From: 0, To: 99}, true, 1000); err != nil {
 		t.Fatal(err)
 	}
 	if len(chain.batches) != 1 {
@@ -454,5 +454,26 @@ func TestLogsWithoutTimestampStillFallBackToGetBlock(t *testing.T) {
 	}
 	if ts != 1000+7*10 {
 		t.Errorf("timestamp = %d, want the one from getBlock (1070)", ts)
+	}
+}
+
+func TestNearTheHeadOnlyTheRecentBlocksAreRead(t *testing.T) {
+	chain := withLogTimestamps(chainWithTransfers(1000))
+	store := newStore(t)
+	c := cfg()
+	c.RangeSize = 1000 // a single range, ending at the head
+	c.ReorgDepth = 20
+	if _, err := Run(context.Background(), chain, store, c); err != nil {
+		t.Fatal(err)
+	}
+	// The ranges end at the head, but only blocks within 20 of their end are kept by the reorg window: reading the
+	// other ~140 blocks that carry a log would cost one sequential getBlock each, for hashes pruned right away.
+	for _, n := range chain.blockCalls {
+		if n < 1000-20 {
+			t.Errorf("getBlock(%d): older than the reorg window", n)
+		}
+	}
+	if len(chain.blockCalls) == 0 {
+		t.Error("no recent block was read: the reorg check would have nothing to compare")
 	}
 }

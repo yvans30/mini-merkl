@@ -117,13 +117,16 @@ export async function runIndexer(
     const toBlock = fromBlock + maxRange - 1n < safeHead ? fromBlock + maxRange - 1n : safeHead;
     const logs = await client.getLogs({ token, fromBlock, toBlock });
 
-    // Fetch each needed block once. Near the head we read every block carrying a log and the range tip: their
-    // hashes feed the reorg check. Far from the head those hashes would be pruned right away, so a block is
-    // only read when a log lacks its timestamp (nodes returning `blockTimestamp` in the log need no getBlock).
+    // Fetch each needed block once. Near the head we read the range tip and the blocks carrying a log within
+    // reorgDepth of it: their hashes feed the reorg check, older ones would be pruned right away by writeRange.
+    // Otherwise a block is only read when a log lacks its timestamp (nodes returning `blockTimestamp` in the
+    // log need no getBlock).
     const nearHead = toBlock + reorgDepth >= safeHead;
     const needed = new Set<bigint>();
     if (nearHead) needed.add(toBlock);
-    for (const l of logs) if (nearHead || l.timestamp === undefined) needed.add(l.blockNumber);
+    for (const l of logs) {
+      if (l.timestamp === undefined || (nearHead && l.blockNumber + reorgDepth > toBlock)) needed.add(l.blockNumber);
+    }
     const blocks = new Map<bigint, ChainBlock>();
     for (const n of needed) {
       const block = await client.getBlock(n);

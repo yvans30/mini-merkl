@@ -65,11 +65,11 @@ func planChunks(from, to, size uint64) []Chunk {
 
 // fetchChunk gets the logs of a range plus the blocks we need.
 //
-// Near the head (withTip) we read the range tip and every block carrying a log: their hashes feed the TS
-// indexer's reorg check. Far from the head those hashes would be pruned right away, so a block is only read when
-// a log lacks its timestamp (nodes that return `blockTimestamp` inside the log need no getBlock at all). Each
-// block is fetched once.
-func fetchChunk(ctx context.Context, chain Chain, token string, c Chunk, withTip bool) (*Fetched, error) {
+// Near the head (withTip) we read the range tip and the blocks carrying a log within reorgDepth of it: their
+// hashes feed the TS indexer's reorg check, and older ones would be pruned right away by WriteChunk. Far from the
+// head, a block is only read when a log lacks its timestamp (nodes that return `blockTimestamp` inside the log
+// need no getBlock at all). Each block is fetched once.
+func fetchChunk(ctx context.Context, chain Chain, token string, c Chunk, withTip bool, reorgDepth uint64) (*Fetched, error) {
 	logs, err := chain.GetLogs(ctx, token, c.From, c.To)
 	if err != nil {
 		return nil, fmt.Errorf("getLogs %d-%d: %w", c.From, c.To, err)
@@ -79,7 +79,7 @@ func fetchChunk(ctx context.Context, chain Chain, token string, c Chunk, withTip
 		needed[c.To] = struct{}{}
 	}
 	for _, l := range logs {
-		if withTip || l.Timestamp == 0 {
+		if l.Timestamp == 0 || (withTip && l.BlockNumber+reorgDepth > c.To) {
 			needed[l.BlockNumber] = struct{}{}
 		}
 	}
@@ -177,7 +177,7 @@ func Run(ctx context.Context, chain Chain, store *Store, cfg Config) (Summary, e
 			defer wg.Done()
 			for c := range jobs {
 				withTip := c.To+cfg.ReorgDepth >= safeHead
-				f, err := fetchChunk(ctx, chain, cfg.Token, c, withTip)
+				f, err := fetchChunk(ctx, chain, cfg.Token, c, withTip, cfg.ReorgDepth)
 				select {
 				case results <- outcome{fetched: f, err: err}:
 				case <-ctx.Done():
