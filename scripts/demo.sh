@@ -15,7 +15,8 @@ trap stop_node EXIT
 PORT="$PORT" node scripts/fake-node.mjs & NODE_PID=$!
 sleep 1
 
-export RPC_URL="http://127.0.0.1:$PORT" CHAIN_ID=1 START_BLOCK=0 CONFIRMATIONS=0
+# BLOCK_RPC_URL too: a local .env could otherwise send block reads to a real node.
+export RPC_URL="http://127.0.0.1:$PORT" BLOCK_RPC_URL="http://127.0.0.1:$PORT" CHAIN_ID=1 START_BLOCK=0 CONFIRMATIONS=0
 export TOKEN=0x7070707070707070707070707070707070707070 DB_PATH="$WORK/demo.db"
 
 echo "== index";      npx tsx src/cli/index.ts
