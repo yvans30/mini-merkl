@@ -13,6 +13,7 @@
     "monitor": "tsx src/cli/monitor.ts",
     "bench": "tsx scripts/bench.ts",
     "loadtest": "node scripts/loadtest.mjs",
+    "scale": "node --max-old-space-size=8192 --import tsx scripts/scale.ts",
     "fake-node": "node scripts/fake-node.mjs",
     "demo": "bash scripts/demo.sh"
   },

@@ -49,6 +49,7 @@ What this prototype does not cover, so nobody mistakes it for production softwar
 **Distribution**
 - **No onchain claim contract.** The output is a root plus proofs, verified by the CLI only. Nothing is sent to anybody.
 - **Single-hash Merkle leaf** (ADR-003). A claim contract compatible with OpenZeppelin's standard tree would need the double hash, so the tree would have to be rebuilt.
+- **`rewards.json` grows with `users x log(users)`** because each reward embeds its proof: 146 MB at 100,000 users, 808 MB at 500,000 (README, scaling). `distribute` writes it in batches, but `verify` parses the whole file at once and should fail above about 0.5 GB (not tested). A larger distribution needs another format (proofs computed on demand, or one file per batch).
 - **A zero reward is not a leaf**, and duplicate users are rejected: the caller must aggregate first.
 
 **Operations**

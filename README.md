@@ -169,6 +169,27 @@ Only counts are shown: balances need 256-bit arithmetic, which SQLite cannot do,
 
 What these numbers say: the computation is not the bottleneck. The fake node answers instantly, so the first row ignores the network, which is what limits a real scan (46.5 chunks/min on a free endpoint, see the scan results above). One machine, one run of the script: use them as an order of magnitude, not as a guarantee.
 
+## Scaling of the reward pipeline
+
+`npm run scale` (add `-- --out some.json` to also write the file) times each stage on synthetic data. One run per line on an Apple Silicon Mac,
+so an order of magnitude. Memory is the resident size of the whole process after each stage, an upper bound.
+
+| Data | decode | computeRewards | buildTree | everything | write | `rewards.json` | memory |
+|---|---|---|---|---|---|---|---|
+| 100,000 transfers, 5,000 users | 35 ms | 78 ms | 89 ms | 154 ms | 17 ms | 6 MB | 0.4 GB |
+| 1,000,000 transfers, 100,000 users | 396 ms | 757 ms | 2.0 s | 3.4 s | 0.3 s | 146 MB | 2.2 GB |
+| 3,000,000 transfers, 500,000 users | 2.5 s | 3.2 s | 10.1 s | 16.3 s | 2.1 s | 808 MB | 3.1 GB (peak 4.5 GB) |
+
+What it showed:
+- The compute is not what fails first, **memory and the output file are**. Every reward carries its Merkle proof (about 17 hashes at 100,000 users),
+  so the file grows like `users x log(users)`. `distribute` used to build the whole file as one string, which throws `Invalid string length`
+  around 0.5 GB: it failed at 500,000 rewards. It now writes by batches, with the same bytes as before.
+- `verify` still reads the whole file with `JSON.parse`, so it should hit the same limit with a file above about 0.5 GB (not tested).
+- Likely next steps, **not measured**: stream the transfers out of SQLite instead of loading them all (`loadTransfers`), hash the Merkle tree on raw
+  bytes instead of hex strings (10 s for 500,000 leaves), and look up a user by binary search (rewards are already sorted by address).
+
+The real pumpBTC data (96,338 transfers, 4,148 rewards) is far below these sizes.
+
 ## Load test (dense fake node)
 
 A free RPC endpoint allows about 60 requests per minute, so it cannot show how the fetcher behaves under load. `scripts/fake-node.mjs`
