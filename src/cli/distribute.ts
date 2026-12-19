@@ -1,9 +1,10 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { readCampaignFile } from "../campaign-file.js";
 import { loadConfig } from "../config.js";
 import { buildDistribution } from "../distribution.js";
+import { writeDistribution } from "../distribution-file.js";
 import { loadTransfers, openDb } from "../indexer/indexer.js";
 
 const { values } = parseArgs({
@@ -20,6 +21,6 @@ db.close();
 const dist = buildDistribution(campaign, transfers);
 const out = values.out!;
 mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, JSON.stringify(dist, null, 2));
+writeDistribution(out, dist);
 console.log(`${transfers.length} transfers -> ${dist.rewards.length} rewards, root ${dist.root}`);
 console.log(`written to ${out}`);
