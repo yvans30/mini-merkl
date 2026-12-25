@@ -60,3 +60,29 @@ What this prototype does not cover, so nobody mistakes it for production softwar
 - A negative balance means the delta history is incomplete (e.g. indexer started after the user received tokens). `computeRewards` throws instead of clamping: clamping would silently distribute money on a wrong base.
 - Deltas of one user with the same timestamp are netted before the check, so a block that orders "send" before "receive" is not a false error and input order never matters.
 - A delta at `t` applies from `t`: `t <= start` builds the opening balance, `t > end` is ignored.
+
+## ADR-006 Scaling path (not implemented)
+Status: a plan, not code. Each step answers a limit that was measured on this prototype (README: benchmark, load test, scaling), so the order follows the data and not a wish for a bigger architecture.
+
+**Where it breaks today**
+- **Ingestion is the bottleneck, not the maths.** Real scan: hours, limited by a free RPC quota (60 requests/minute). Reward pipeline: 3M transfers / 500k users in 16.3 s, 4.5 GB peak RSS. Fetching is hours, computing is seconds.
+- **One writer per database** (SQLite, see known limitations): several fetchers cannot write at the same time.
+- **Single machine, single process** for the reward engine: memory grows with transfers and users.
+- **`rewards.json` grows with `users x log(users)`**, one file, parsed whole by `verify`.
+
+**Steps, in order**
+1. **Work queue and remote workers.** Cut the block range into chunks (already the unit of work and of the cursor) and put them in a queue (Redis, NATS or SQS). Workers pull a chunk, fetch it and write it. Chunk writes are already idempotent, so a chunk delivered twice is harmless. Reorg detection stays in one place (one role decides the fork point and invalidates chunks), because it needs a single view of the chain.
+2. **Dedicated RPC node, or several providers with failover.** The free quota sets the ceiling today. A paid or self-hosted node raises it, and a pool of providers with a per-provider rate limit and a circuit breaker removes the single point of failure. Cross-checking two providers also covers the "logs are trusted as is" limitation.
+3. **Postgres instead of SQLite**, as soon as several workers write. Same schema, `INSERT ... ON CONFLICT DO NOTHING` for idempotence. Put storage behind an interface first so the swap is small. ClickHouse or Parquet in object storage only if aggregating billions of rows becomes the question.
+4. **Partitioned reward engine**, only when the data no longer fits in one machine's memory. The engine groups by user, so it partitions by address: each partition computes its weights, one step adds up `totalWeight`, then each partition computes its shares. Tree building is the next cost (10.1 s of 16.3 s at 500k users): leaf hashing can run in parallel.
+5. **Proof service instead of one JSON.** Store proofs by address (object storage or an API) so a user fetches one proof. Publish the root onchain with a dispute period, and run a monitor that recomputes the root independently and compares it with the published one.
+6. **Operations.** Alerts on lag, queue length and RPC errors (Alertmanager), tracing, autoscaling workers on queue length, reproducible deployment.
+
+**Invariants to keep at every step**
+- Same input, same root: bigint, round down, stable sort, lowercase addresses. Two independent computations must agree before anything is published.
+- Idempotent writes and a cursor that moves in the same transaction as its rows.
+- Only publish numbers that were measured: each step should be justified by a new measurement (the load test and `npm run scale` are the tools for it).
+
+**What this ADR does not claim**
+- No number here is a prediction of the speed-up of a step. The queue helps only if the RPC side allows more parallel requests: with a 60 requests/minute quota, more workers wait on the rate limiter (the load test already shows 2.0-2.2x with 4-16 workers on a 300 ms node, not 16x).
+- Nothing was built or benchmarked for steps 1-6.
